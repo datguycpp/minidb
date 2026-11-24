@@ -61,8 +61,9 @@ class WatcherStopTest(unittest.TestCase):
             "import pair_watch as pw\n"
             "pw.AMBIENT = %r\n"
             "pw.HARNESS = %r\n"
+            "pw.PAIR_RECORD = %r\n"
             "sys.exit(pw.main(['--comparator', 'gate3:d89f689+:0.38', '--interval', '1', '--log', %r]))\n"
-            % (os.path.join(ROOT, "tools"), ambient, fake, watch)
+            % (os.path.join(ROOT, "tools"), ambient, fake, os.path.join(directory, "pairs.jsonl"), watch)
         )
         result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                                 env=dict(os.environ, PYTHONPATH=os.path.join(ROOT, "tools")))
@@ -88,9 +89,10 @@ class UnexpectedExitTest(unittest.TestCase):
         watch = os.path.join(directory, "watch.jsonl")
         snippet = (
             "import sys\nsys.path.insert(0, %r)\nimport pair_watch as pw\n"
-            "pw.AMBIENT = %r\npw.HARNESS = %r\n"
+            "pw.AMBIENT = %r\npw.HARNESS = %r\npw.PAIR_RECORD = %r\n"
             "sys.exit(pw.main(['--comparator', 'gate3:d89f689+:0.38', '--interval', '1', '--log', %r%s]))\n"
-            % (os.path.join(ROOT, "tools"), ambient, fake, watch, ", '--once'" if once else "")
+            % (os.path.join(ROOT, "tools"), ambient, fake, os.path.join(directory, "pairs.jsonl"),
+               watch, ", '--once'" if once else "")
         )
         result = subprocess.run([sys.executable, "-c", snippet], capture_output=True, text=True,
                                 timeout=30, env=dict(os.environ, PYTHONPATH=os.path.join(ROOT, "tools")))
@@ -126,10 +128,11 @@ class ForwardCountTest(unittest.TestCase):
         import sys as _sys
         _sys.path.insert(0, os.path.join(ROOT, "tools"))
         import ambient_map
-        forwards, measured, returned = ambient_map.forward_counts(watch, attempts)
+        forwards, measured, returned, measured_by_row = ambient_map.forward_counts(watch, attempts)
         self.assertEqual(forwards, {"gate3:d89f689+:0.38": 2})   # two invocations, not three lines
         self.assertEqual(measured, 0)
-        self.assertEqual(returned, 1)                            # one launch has no return line: in flight
+        self.assertEqual(returned, 1)
+        self.assertEqual(measured_by_row, {})                            # one launch has no return line: in flight
 
 
 if __name__ == "__main__":

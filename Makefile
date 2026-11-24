@@ -34,3 +34,9 @@ hooks:
 	git config core.hooksPath .githooks
 	chmod +x .githooks/pre-commit .githooks/prepare-commit-msg .githooks/pre-push
 	@echo "hooks installed: commits are refused while the tip is ahead of origin"
+
+pair-units:  ## install/refresh the pair-watcher units from deploy/ (copy + daemon-reload; does NOT enable)
+	mkdir -p $${MINIDB_UNIT_DIR:-$$HOME/.config/systemd/user}
+	cp deploy/minidb-pair-night.service deploy/minidb-pair-afternoon.service $${MINIDB_UNIT_DIR:-$$HOME/.config/systemd/user}/
+	systemctl --user daemon-reload
+	@echo "installed from deploy/ — units stay disabled until a supervised capture exits 0"

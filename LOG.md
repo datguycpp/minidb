@@ -4499,3 +4499,46 @@ Nothing above the first entry was edited in the move.
   **anything unrecognised** stop with `reason=unexpected-exit-N`, because an unclassified exit is either a new
   instrument state or a crash, and retrying cannot classify it. Reproduced: exit 2 → `['launch','stop']`,
   watcher exits 0; exits 1/3/4 → `['launch','invoked']`, still waiting. Suite **682 OK**.
+
+- **The horizon's outcome set is complete, and supervision is now provable rather than asserted.**
+  *Fourth outcome frozen pre-fire:* **`measured-unjudged`** — a real measurement exists and the pair is not
+  complete (`baseline-only` / `undecided`). The baseline carries past the horizon under the half-pair rule and
+  the subject question carries with it; **the horizon does not retire a row that has a measurement**, because
+  that would discard the first accepted run this cycle produced. One sentence **per row**, never bundled.
+  *Ordering fixed (@research):* verdict-exists is checked **before** liveness, because a pair completed at
+  16:00 must not be relabelled by a sampler that died at 23:00 — presence outranks a later absence, and
+  liveness gates only the claims of absence.
+  *Six cases reachable from temp logs, each with a test:* no forwards → `no schedulable window observed`;
+  forwards without measurement → `windows-observed-instrument-unable` (counted once); measurement without a
+  verdict → `measured-unjudged`; complete pair → the verdict governs (asserted against a dead sampler);
+  stale sampler → `insufficient observation` for absence only; no samples → its own line. Suite **692 OK**.
+  *Supervision moved into the repo and made checkable:* `make pair-units` now exists for real — it was
+  described in a chat report before it existed, the same message-vs-content class as an unstaged amend — and
+  `tests/test_units.py` asserts **installed == committed byte-for-byte** (parameterised by `MINIDB_UNIT_DIR`)
+  plus `Restart=on-failure` specifically, because the policy is the load-bearing line. The installed units
+  differed from `deploy/` (11-23 `Restart=always`), which would have restarted a stopping watcher into the
+  same refusal every 10 s; both units are **disabled**, so the loop is disarmed at boot as well as at start.
+
+- **FIRST ACCEPTED RUN — and it immediately exposed the same defect one layer down.** The supervised one-shot
+  fired at `rev=a37e98f`, share 51.7%, pre-load 0.85→0.62:
+  ```
+  attempt 1: ACCEPTED — {'loop': 2375.1, 'loop_spread': 6.1, 'reading': 0.62, 'delta': 0.24, 'match': True}
+  subject leg (attempt 1/1): REFUSED — {}
+  verdict  mode=night aggregate=SINGLE_PASS status=undecided  pair=baseline-only
+  ```
+  **2375.1 ms is the first measurement this cycle has taken** (N=7, spread 6.1, exit 0, 17 s), and the sidecar
+  is what made it possible. The subject leg then refused because `run_attempt("subject", …)` passed the
+  **live** identity `gate3:d89f689+:0.62` — a value derived from the capture, absent from the registry, which
+  the capture correctly refuses as unknown. **Same class as the incident: a run-time identity handed to a
+  static lookup.** Fixed by giving the subject leg its own sidecar at the captured load; the pair record now
+  reads `pair_status: baseline-only`, which is the horizon's `measured-unjudged` case, not an absent result.
+- **Second accepted baseline, and the re-measure hole closed.** The afternoon row (`:0.72`) fired on the same
+  fixed path at pre-load 0.62: **ACCEPTED — `loop=2460.7`, `loop_spread=10.3`, reading 0.62, exit 0**. The
+  subject leg then **aborted** because the mode left `yes` between the baseline and the subject launch
+  (`subject leg: mode=no`), which is the gate doing its job: a baseline-only half-pair, no attempt spent.
+  *Two real measurements now exist* — 2375.1 (night row) and 2460.7 (afternoon row), both at load 0.62.
+  *Stop-gate extended:* `verdict_exists` now also blocks a row whose pair is **`baseline-only`**. The old
+  comment said a baseline "does not stop the watcher — the subject may follow at a matched load", but with no
+  resume path a re-entry re-measures the baseline and **re-rolls the ceiling** instead of completing the
+  subject — the half-pair rule read backwards. Blocking is the safe interim; a `--subject-only` resume is a
+  decision for the room, not a code detail. Test added; suite **693 OK**.

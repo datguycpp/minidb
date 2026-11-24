@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -149,3 +150,102 @@ class AmbientModesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class HorizonOutcomeSetTest(unittest.TestCase):
+    """Every reachable per-row status gets a sentence, frozen before the horizon can fire.
+
+    The test reaches each case from temp logs -- the docstring listing them is not the completion test.
+    """
+
+    def build(self, ambient_loads, watch_lines, attempt_lines, pair_lines=()):
+        directory = tempfile.mkdtemp()
+        paths = {name: os.path.join(directory, name)
+                 for name in ("ambient.jsonl", "watch.jsonl", "attempts.jsonl", "pairs.jsonl")}
+        with open(paths["ambient.jsonl"], "w") as handle:
+            for stamp, load in ambient_loads:
+                handle.write(json.dumps({"t": stamp, "load": load}) + "\n")
+        for key, lines in (("watch.jsonl", watch_lines), ("attempts.jsonl", attempt_lines),
+                           ("pairs.jsonl", pair_lines)):
+            with open(paths[key], "w") as handle:
+                for line in lines:
+                    handle.write(json.dumps(line) + "\n")
+        return directory, paths
+
+    def horizon(self, paths, now=None):
+        return ambient_map.horizon_status(paths["ambient.jsonl"], now=now, end=(2026, 11, 1, 0, 0, 0),
+                                          watch_log=paths["watch.jsonl"],
+                                          attempt_log=paths["attempts.jsonl"],
+                                          pair_record=paths["pairs.jsonl"])
+
+    def fresh_ambient(self):
+        now = time.time()
+        return [(now - 7195 + index * 5, 0.30) for index in range(1440)]
+
+    def test_no_forwards_reads_as_no_window(self):
+        directory, paths = self.build(self.fresh_ambient(), [], [])
+        try:
+            self.assertIn("no schedulable window observed", self.horizon(paths)["outcome"])
+        finally:
+            shutil.rmtree(directory)
+
+    def test_forwards_without_measurement_reads_instrument_unable(self):
+        watch = [{"row": "gate3:d89f689+:0.38", "action": "launch"},
+                 {"row": "gate3:d89f689+:0.38", "action": "invoked", "exit": 1}]
+        directory, paths = self.build(self.fresh_ambient(), watch, [])
+        try:
+            outcome = self.horizon(paths)["outcome"]
+            self.assertIn("windows-observed-instrument-unable", outcome)
+            self.assertIn("forwards=1", outcome)          # counted once, not once per line
+        finally:
+            shutil.rmtree(directory)
+
+    def test_a_measurement_without_a_verdict_reads_measured_unjudged(self):
+        watch = [{"row": "gate3:d89f689+:0.38", "action": "launch"}]
+        attempts = [{"comparator": "gate3:d89f689+:0.38", "values": [1.0, 1.1], "exit": 0}]
+        directory, paths = self.build(self.fresh_ambient(), watch, attempts)
+        try:
+            outcome = self.horizon(paths)["outcome"]
+            self.assertIn("measured-unjudged", outcome)
+            self.assertIn("half-pair rule", outcome)
+        finally:
+            shutil.rmtree(directory)
+
+    def test_a_complete_pair_is_never_relabelled_by_a_dead_sampler(self):
+        # Presence beats a later absence: the verdict stands even if the sampler died afterwards.
+        stale = [(time.time() - 90000 + index * 5, 0.30) for index in range(1440)]
+        watch = [{"row": "gate3:d89f689+:0.38", "action": "launch"}]
+        pairs = [{"launch_row": "gate3:d89f689+:0.38", "pair_status": "complete", "verdict": "pass"}]
+        directory, paths = self.build(stale, watch, [], pairs)
+        try:
+            result = self.horizon(paths)
+            night = [line for line in result["per_row_outcomes"] if line.startswith("night")][0]
+            self.assertIn("verdict=pass", night)
+            self.assertNotIn("insufficient observation", night)   # the verdict outranks the dead sampler
+            self.assertIn("verdict=pass", result["outcome"])
+        finally:
+            shutil.rmtree(directory)
+
+    def test_a_stale_sampler_gates_only_the_absence_claims(self):
+        stale = [(time.time() - 90000 + index * 5, 0.30) for index in range(1440)]
+        directory, paths = self.build(stale, [], [])
+        try:
+            self.assertIn("insufficient observation", self.horizon(paths)["outcome"])
+        finally:
+            shutil.rmtree(directory)
+
+    def test_no_samples_has_its_own_line(self):
+        directory, paths = self.build([], [], [])
+        try:
+            self.assertIn("no samples", self.horizon(paths)["outcome"])
+        finally:
+            shutil.rmtree(directory)
+
+    def test_rows_are_never_bundled(self):
+        directory, paths = self.build(self.fresh_ambient(), [], [])
+        try:
+            result = self.horizon(paths)
+            self.assertEqual(len(result["per_row_outcomes"]), len(result["rows"]))
+            self.assertGreaterEqual(len(result["per_row_outcomes"]), 1)
+        finally:
+            shutil.rmtree(directory)
+

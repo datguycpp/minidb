@@ -78,7 +78,9 @@ class PairWatchTest(unittest.TestCase):
         with open(path, "w") as handle:
             handle.write(json.dumps({"launch_row": "gate3:d89f689+:0.38",
                                      "pair_status": "baseline-only"}) + "\n")
-        self.assertFalse(pair_watch.verdict_exists("gate3:d89f689+:0.38", path))
+        # REVERSED DELIBERATELY: a baseline-only pair is spend already made, so it blocks too. Re-entering
+        # the window would re-measure the ceiling instead of completing the subject leg.
+        self.assertTrue(pair_watch.verdict_exists("gate3:d89f689+:0.38", path))
 
     def test_the_watcher_only_spends_on_pending_rows(self):
         with self.assertRaises(SystemExit):
@@ -123,6 +125,20 @@ class PairWatchTest(unittest.TestCase):
         # every poll line names the code that decided, so path-equality never has to stand in for
         # version-equality on a long-lived process
         self.assertIn("rev", entry)
+
+    def test_a_measured_baseline_also_blocks_a_relaunch(self):
+        # The half-pair rule read backwards: a baseline-only pair is spend already made, so re-entering the
+        # window would re-measure the ceiling instead of completing the subject leg.
+        import json as _json
+        import tempfile as _tempfile
+        directory = _tempfile.mkdtemp()
+        record_path = os.path.join(directory, "pairs.jsonl")
+        with open(record_path, "w") as handle:
+            handle.write(_json.dumps({"launch_row": "gate3:d89f689+:0.38",
+                                      "pair_status": "baseline-only", "verdict": "undecided"}) + "\n")
+        self.assertTrue(pair_watch.verdict_exists("gate3:d89f689+:0.38", record_path))
+        # A different row is untouched by it.
+        self.assertFalse(pair_watch.verdict_exists("gate3:d89f689+:0.72", record_path))
 
 
 if __name__ == "__main__":

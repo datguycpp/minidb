@@ -70,8 +70,11 @@ def verdict_exists(spec, path=None):
     Keyed on the LAUNCH identity, never on the verdict's own: identity-follows-capture means a pair launched
     on `:0.38` produces a verdict against `:0.41`, so a check matching the verdict identity would never match
     the pending row the watcher polls and the gate would be present in code and dead in effect.
-    `baseline-only` does not stop the watcher -- the baseline is a real measurement and the subject may
-    follow at a matched load; the block clears only when the row's landing commit rewrites the registry.
+    `baseline-only` STOPS the watcher too, and for the same reason as a verdict: it is a real measurement.
+    Re-entering the window would re-measure the baseline and re-roll the ceiling instead of completing the
+    subject leg, which is the half-pair rule read backwards. The block clears only when the row's landing
+    commit rewrites the registry (or when a resume path for the subject leg exists -- that is a decision,
+    not a code detail).
     """
     # Resolve at call time: a default bound at definition time silently ignores both an env override and
     # any test isolation applied after import -- the gate would read the production record forever.
@@ -89,8 +92,12 @@ def verdict_exists(spec, path=None):
                 continue
             # A verdict, not merely a completed invocation: a `complete` pair whose loops never parsed
             # (undecided) has measured nothing and must not block the next window.
-            if (entry.get("launch_row") == spec and entry.get("pair_status") == "complete"
-                    and entry.get("verdict") in ("pass", "miss")):
+            if entry.get("launch_row") != spec:
+                continue
+            if entry.get("pair_status") == "complete" and entry.get("verdict") in ("pass", "miss"):
+                return True
+            # A measured baseline is spend already made: re-launching re-measures the ceiling.
+            if entry.get("pair_status") == "baseline-only":
                 return True
     return False
 

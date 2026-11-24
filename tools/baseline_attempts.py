@@ -368,7 +368,12 @@ def main(argv=None):
                     record = {"attempt": "subject", "exit": 0, "values": {}, "simulated": True,
                               "instrument": INSTRUMENT, "instrument_n": 7, "revision": revision()}
                 else:
-                    record, text = run_attempt("subject", subject_comparator)
+                    # The subject's identity follows the CAPTURED load (gate3:d89f689+:0.62), which the
+                    # registry cannot know -- it is derived at run time. Without a sidecar the capture
+                    # refuses the unknown identity with exit 6 and the pair can never complete, which is
+                    # how the first accepted baseline (LOOP 2375.1 at 0.62) landed as baseline-only.
+                    subject_sidecar = write_sidecar(subject_comparator, captured)
+                    record, text = run_attempt("subject", subject_comparator, subject_sidecar)
                 subject = {"status": "complete" if record["exit"] == 0 else "refused",
                            "attempts": attempt, "mode": gate["state"],
                            "pre_load": round(load, 2), "captured_pre": round(captured, 2),

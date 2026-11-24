@@ -67,6 +67,7 @@ HORIZON_END = (2026, 11, 25, 23, 59, 59)
 # must be zero for this outcome to be the true one).
 OUTCOME_INSTRUMENT_UNABLE = "windows-observed-instrument-unable"
 WATCH_LOG = os.path.expanduser("~/.minidb-pair-watch.jsonl")
+PAIR_RECORD = os.path.expanduser("~/.minidb-pair-record.jsonl")
 ATTEMPT_LOG = os.path.expanduser("~/.minidb-baseline-attempts.jsonl")
 
 
@@ -79,7 +80,7 @@ def forward_counts(watch_log=WATCH_LOG, attempt_log=ATTEMPT_LOG):
     separately as `in_flight`, because a launch with no return line is an invocation still running when the
     watcher was stopped, and the record should name it rather than make a reader reconcile a vanished event.
     """
-    forwards, returned, measured = {}, 0, 0
+    forwards, returned, measured = {}, 0, {}
     if os.path.exists(watch_log):
         with open(watch_log) as handle:
             for line in handle:
@@ -107,8 +108,9 @@ def forward_counts(watch_log=WATCH_LOG, attempt_log=ATTEMPT_LOG):
                 except ValueError:
                     continue
                 if entry.get("values"):
-                    measured += 1
-    return forwards, measured, returned
+                    key = entry.get("comparator") or entry.get("identity") or "?"
+                    measured[key] = measured.get(key, 0) + 1
+    return forwards, sum(measured.values()), returned, measured
                             # interval. A file that stopped growing is indistinguishable from one nobody
                             # has checked yet, so a rate from a stale log is refused, not caveated.
 MIN_WINDOWS = 30            # independent windows, NOT raw starts: at 5s sampling with D=600s, thirty
@@ -628,8 +630,62 @@ def row_outcomes(path, minimum=MODE_MIN_SAMPLES, share=MODE_SHARE):
     return rows
 
 
-def horizon_status(path, now=None, end=None, watch_log=WATCH_LOG, attempt_log=ATTEMPT_LOG):
-    """Days left to the frozen horizon, plus the liveness the horizon's verdict depends on."""
+OUTCOME_MEASURED_UNJUDGED = "measured-unjudged"
+
+
+def completed_pairs(pair_record):
+    """Identities whose pair is complete with a real verdict -- presence beats any later absence."""
+    done = {}
+    if pair_record and os.path.exists(pair_record):
+        with open(pair_record) as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if entry.get("pair_status") == "complete" and entry.get("verdict") in ("pass", "miss"):
+                    done[entry.get("launch_row")] = entry["verdict"]
+    return done
+
+
+def row_horizon_outcome(row, forwards, measured_by_row, done, live):
+    """One sentence for one row, from that row's own status.
+
+    A recorded verdict is checked FIRST: a complete pair at 16:00 followed by a dead sampler at 23:59 must
+    not be relabelled "insufficient observation". Liveness then gates only claims of ABSENCE.
+    """
+    key = row["identity"]
+    forwards_here = forwards.get(key, 0)
+    measured_here = measured_by_row.get(key, 0)
+    label = row["label"]
+    if key in done:
+        return "%s: pair complete, verdict=%s (mode-labelled) — no horizon sentence owed" % (label, done[key])
+    if measured_here:
+        return ("%s: %s — a real measurement exists and the pair is not complete; the baseline carries past "
+                "the horizon as the row's captured load (half-pair rule) and the subject question carries "
+                "with it" % (label, OUTCOME_MEASURED_UNJUDGED))
+    if not live:
+        return "%s: insufficient observation — the sampler was not live at the horizon" % label
+    if forwards_here:
+        return ("%s: %s — yes_windows=%d forwards=%d measured=0"
+                % (label, OUTCOME_INSTRUMENT_UNABLE, row["yes_runs"], forwards_here))
+    return "%s: no schedulable window observed (%d candidate window(s) at 0 forwards)" % (label, row["yes_runs"])
+
+
+def horizon_status(path, now=None, end=None, watch_log=WATCH_LOG, attempt_log=ATTEMPT_LOG,
+                   pair_record=PAIR_RECORD):
+    """Days left to the frozen horizon, per-row status sentences, and the liveness the outcome depends on.
+
+    Every reachable per-row status has a sentence fixed BEFORE the horizon can fire, because an instrument
+    that improvises its wording at the moment it fires is the post-hoc narration this cycle has refused each
+    time. Ordering: a recorded verdict is checked first (presence beats a later absence -- a pair completed
+    at 16:00 must not be relabelled by a sampler that died at 23:00); liveness then gates only the claims of
+    absence (a window never spent), never a measurement that already exists. One sentence per row: the two
+    rows can land in different cases and are never bundled.
+    """
     import datetime
 
     records = load_records(path)
@@ -642,8 +698,8 @@ def horizon_status(path, now=None, end=None, watch_log=WATCH_LOG, attempt_log=AT
     age = now - records[-1]["t"]
     gaps = [records[i + 1]["t"] - records[i]["t"] for i in range(len(records) - 1)]
     largest = max(gaps) / 3600.0 if gaps else 0.0
-    # Coverage is the sum of the intervals that are actually sampled -- NOT span minus sum-of-gaps, which
-    # is identically zero because the consecutive gaps partition the span.
+    # Coverage is the sum of the intervals actually sampled -- NOT span minus sum-of-gaps, which is
+    # identically zero because the consecutive gaps partition the span.
     tolerance = max(2 * 5, MAX_AGE)
     covered = sum(gap for gap in gaps if gap <= tolerance) / 3600.0
     live = age <= MAX_AGE
@@ -651,32 +707,24 @@ def horizon_status(path, now=None, end=None, watch_log=WATCH_LOG, attempt_log=AT
               "coverage_h": covered, "largest_gap_h": largest}
     result["rows"] = row_outcomes(path)
     if days_left <= 0:
+        forwards, _measured_total, returned, measured_by_row = forward_counts(watch_log, attempt_log)
+        done = completed_pairs(pair_record)
+        result["per_row_outcomes"] = [row_horizon_outcome(row, forwards, measured_by_row, done, live)
+                                      for row in result["rows"]]
         result["per_row"] = ["%s: %s" % (row["label"],
                                          "never reached yes (0 candidate windows)"
                                          if row["yes_runs"] == 0 else
                                          "%d candidate window(s), last %.1fh ago"
                                          % (row["yes_runs"], row["last_yes_age_h"] or -1))
                              for row in result["rows"]]
-        if not live:
-            result["outcome"] = ("insufficient observation — the sampler was not live at the horizon")
+        if not result["rows"]:
+            result["outcome"] = "insufficient observation — no pending rows to judge at the horizon"
         else:
-            forwards, measured, returned = forward_counts(watch_log, attempt_log)
-            yes_windows = {row["label"]: row["yes_runs"] for row in result["rows"]}
-            if forwards and measured == 0:
-                result["outcome"] = (
-                    "%s — the box offered schedulable windows the frozen chain could not spend; "
-                    "yes_windows=%s forwards=%s measured=%d"
-                    % (OUTCOME_INSTRUMENT_UNABLE,
-                       " ".join("%s:%d" % (k, v) for k, v in sorted(yes_windows.items())),
-                       " ".join("%s:%d" % (k.split(':')[-1], v) for k, v in sorted(forwards.items())),
-                       measured))
-                in_flight = sum(forwards.values()) - returned
-                if in_flight:
-                    result["outcome"] += " in_flight=%d (a launch with no return line: the invocation in " \
-                                          "flight when the watcher stopped)" % in_flight
-            else:
-                result["outcome"] = ("no schedulable window observed — a result about the box; both rows "
-                                     "retired unmeasured")
+            result["outcome"] = "; ".join(result["per_row_outcomes"])
+            in_flight = sum(forwards.values()) - returned
+            if in_flight > 0 and all("instrument-unable" in line for line in result["per_row_outcomes"]):
+                result["outcome"] += (" | in_flight=%d (a launch with no return line: the invocation in "
+                                      "flight when the watcher stopped)" % in_flight)
     else:
         result["outcome"] = None
     return result
