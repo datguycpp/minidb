@@ -4864,3 +4864,21 @@ Nothing above the first entry was edited in the move.
   does not stand down specially — the harness returns 0 with a recorded pair and the watcher's ordinary
   spent-stop follows. The state lives on the pair line (stamped by the writer that knows it), which is
   the same place `rev_admissible` and `rule_landing_rev` already live.
+
+- **The emission stamp is final — admissibility is decided once, at emission, and never re-derived.**
+  @security's landing hazard was real in the code, not just in prose: `pair_sequence` re-derived
+  admissibility from `rev` against the *current* boundary on every emission, so a pair measured at the
+  landing rev while `RULE_LANDING_REV` was still None — stamped `rev_admissible: false` — would have
+  counted as admissible the moment the constant was set. Now `gate_entry["rev_admissible"]` is computed
+  once, the writer stores that same value, and the sequence reads the stamp
+  (`admissible=lambda entry: bool(entry.get("rev_admissible"))`), never the rev. Audit-time ancestry
+  corroborates; it cannot re-admit. Test: `test_the_emission_stamp_is_final_and_never_re_admitted` —
+  a pre-existing line with `rev = HEAD`, `rev_admissible: false` in a post-landing world (landing = HEAD,
+  clean tree) yields `sequence=1/5`, never `2/5`.
+  **The landing procedure, as two commits:** commit 1 carries the sentence, the hold token in the
+  emitting row's note and the LOG entry; **commit 2 sets `RULE_LANDING_REV` to commit 1's hash** and
+  names it in LOG — a commit cannot contain its own hash, and a placeholder boundary fails closed into
+  a silent deadlock with a green suite. `test_a_token_without_a_resolvable_boundary_is_a_red_suite`
+  makes that fail-atomic: a note carrying the token while `RULE_LANDING_REV` is None or does not
+  resolve uniquely to one commit is a red suite (the mirror of the emission lock, which reds a boundary
+  without a token). Suite **725 OK (1 skipped)**.

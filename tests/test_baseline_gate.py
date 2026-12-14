@@ -193,6 +193,46 @@ class TrailingStateTest(unittest.TestCase):
              baseline_attempts.tree_dirty, baseline_attempts.RULE_LANDING_REV) = original
         self.assertIn("sequence=1/5", buffer.getvalue())
 
+    def test_the_emission_stamp_is_final_and_never_re_admitted(self):
+        # A pair measured at the landing rev WHILE the rule was unwritten is stamped false at
+        # emission. If admissibility were re-derived from `rev` at the next emission it would count
+        # once the boundary is set -- the landing procedure laundering its own past. It must not.
+        head = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"],
+                              capture_output=True, text=True).stdout.strip()
+        pre = {"launch_row": "gate3:d89f689+:0.38", "pair_status": "complete",
+               "pair_verdict": "pass", "ratio": 0.4, "rev": head, "dirty": False,
+               "rev_admissible": False, "simulated": False}
+        with open(baseline_attempts.PAIR_RECORD, "a") as handle:
+            handle.write(json.dumps(pre) + "\n")
+        path = self.log([(self.now - 300 + i * 5, 0.35) for i in range(60)])
+        original = (baseline_attempts.AMBIENT, baseline_attempts.LOG, baseline_attempts.read_load,
+                    baseline_attempts.read_loads, baseline_attempts.run_attempt,
+                    baseline_attempts.tree_dirty, baseline_attempts.RULE_LANDING_REV)
+        baseline_attempts.AMBIENT, baseline_attempts.LOG = path, os.devnull
+        baseline_attempts.read_load = lambda: 0.38
+        baseline_attempts.read_loads = lambda: (0.38, 0.38, 0.38)
+        baseline_attempts.tree_dirty = lambda: False
+        baseline_attempts.RULE_LANDING_REV = head
+        calls = {"n": 0}
+
+        def fake(number, spec, *extra, **kwargs):
+            calls["n"] += 1
+            return ({"attempt": number, "exit": 0, "seconds": 1.0,
+                     "values": {"loop": 1030.0 if calls["n"] == 1 else 900.0, "loop_spread": 5.8}}, "")
+
+        baseline_attempts.run_attempt = fake
+        buffer = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buffer):
+                baseline_attempts.main(["--no-wait", "--comparator", "gate3:d89f689+:0.38",
+                                        "--subject-comparator", "gate3:d89f689+:0.38"])
+        finally:
+            (baseline_attempts.AMBIENT, baseline_attempts.LOG, baseline_attempts.read_load,
+             baseline_attempts.read_loads, baseline_attempts.run_attempt,
+             baseline_attempts.tree_dirty, baseline_attempts.RULE_LANDING_REV) = original
+        self.assertIn("sequence=1/5", buffer.getvalue())
+        self.assertNotIn("sequence=2/5", buffer.getvalue())
+
     def test_a_stale_log_is_stale(self):
         path = self.log([(self.now - 10 ** 5, 0.55)])
         self.assertEqual(ambient_map.trailing_state(path)["state"], "stale")
@@ -514,6 +554,22 @@ class RuleBoundaryHoldTest(unittest.TestCase):
         sequence = baseline_attempts.pair_sequence(records, row="r",
                                                    admissible=lambda e: e.get("rev") != "old")
         self.assertEqual(len(sequence), 0)     # an ineligible pair resets, it is not skipped
+
+    def test_a_token_without_a_resolvable_boundary_is_a_red_suite(self):
+        # Mirror of the second lock: a landing that writes the token into a note but leaves
+        # RULE_LANDING_REV unset (or set to something that does not resolve to one commit) must fail
+        # HERE -- otherwise the gate deadlocks in silence with a green suite.
+        sys.path.insert(0, os.path.join(ROOT, "tests", "skeptic"))
+        from comparators import COMPARATORS
+        token = baseline_attempts.EMISSION_HOLD_TOKEN
+        holders = [identity for identity, entry in COMPARATORS.items()
+                   if token in (entry.get("note") or "")]
+        if not holders:
+            return                       # hold armed: no note carries the token yet, nothing to convert
+        landing = baseline_attempts.RULE_LANDING_REV
+        self.assertIsNotNone(landing, "note carries %s but RULE_LANDING_REV is None" % token)
+        self.assertIsNotNone(baseline_attempts._resolve_commit(landing),
+                             "RULE_LANDING_REV %r does not resolve uniquely to a commit" % (landing,))
 
     def test_the_emission_gate_is_armed_until_the_token_is_in_the_note(self):
         # The hold token is the sentinel the rule's landing writes into the row note; absent today,

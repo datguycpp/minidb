@@ -674,10 +674,14 @@ def main(argv=None):
     gate_entry = {"launch_row": comparator, "simulated": simulate is not None,
                   "pair_status": pair_status, "pair_verdict": pair_verdict, "ratio": ratio,
                   "rev": revision(), "dirty": tree_dirty()}
+    gate_entry["rev_admissible"] = rev_admissible(gate_entry["rev"], gate_entry["dirty"])
     try:
+        # Admissibility is decided ONCE, here, and the stamp is final: the sequence reads
+        # `rev_admissible` from the line, never re-deriving it from `rev` against the current boundary.
+        # Re-deriving would re-admit a pair that was measured while RULE_LANDING_REV was still None but
+        # whose rev happens to BE the landing commit -- the landing procedure's own launder.
         sequence = pair_sequence(load_pairs(PAIR_RECORD) + [gate_entry], row=comparator,
-                                 admissible=lambda entry: rev_admissible(entry.get("rev"),
-                                                                         bool(entry.get("dirty"))))
+                                 admissible=lambda entry: bool(entry.get("rev_admissible")))
     except ambient_map.PairRecordError as error:
         print("pair record: REFUSED — %s" % error)
         release_lock(locals().get("lock"))
@@ -749,7 +753,7 @@ def main(argv=None):
                 "simulated": simulate is not None,
                 "dirty": tree_dirty(),
                 "rule_landing_rev": RULE_LANDING_REV,
-                "rev_admissible": rev_admissible(gate_entry["rev"], gate_entry["dirty"]),
+                "rev_admissible": gate_entry["rev_admissible"],
                 # Both locks report under one reason: the boundary unset (RULE_LANDING_REV is None) or
                 # the hold token absent from the emitting note. The horizon prints it verbatim rather
                 # than filing a measured, complete pair under "not complete" or "instrument unable".
