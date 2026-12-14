@@ -4542,3 +4542,76 @@ Nothing above the first entry was edited in the move.
   resume path a re-entry re-measures the baseline and **re-rolls the ceiling** instead of completing the
   subject — the half-pair rule read backwards. Blocking is the safe interim; a `--subject-only` resume is a
   decision for the room, not a code detail. Test added; suite **693 OK**.
+
+- **CORRECTION to a horizon sentence that had already printed: both rows read `measured-unjudged`, not
+  `windows-observed-instrument-unable` — the outcome was counting a field the producer never wrote.**
+  The horizon fired at 2026-11-25 23:59 and has been readable since. What it printed at n=372,103 was:
+  ```
+  horizon outcome: night: windows-observed-instrument-unable — yes_windows=688 forwards=1197 measured=0;
+                   afternoon: windows-observed-instrument-unable — yes_windows=991 forwards=389 measured=0
+                   | in_flight=1 (a launch with no return line ...)
+  ```
+  **Both zeros were false.** Two accepted series are in the attempt log — `LOOP 2375.1` (rev a37e98f) and
+  `LOOP 2460.7` (rev 4ee198e) — and `forward_counts` filed **both** under `"?"`: `run_attempt` never put
+  the row in the record, while the reader only knew `comparator`/`identity`. So `measured_by_row` could
+  never match a row a watcher polls — the identity-follows-capture class the stop gate already carries a
+  paragraph about, arriving one layer further out. The consumer test had passed for a month because it
+  *constructed* a `comparator` field the producer does not write; the record on disk was the only place
+  the gap showed.
+  *Fixed at the producer, with a producer test:* `run_attempt` writes `comparator`; a new test runs the
+  harness against a stub capture and asserts the record carries the row **and** that `forward_counts`
+  credits it (1 series, 1 row, nothing under `?`). *Fixed at the reader without rewriting history:*
+  `attempt_identity` also reads the `identity=` note the sidecar wrote into `refusal` — the only place the
+  two historic records name their row — and validates it against `comparators.COMPARATORS`, so a stray
+  identity stays unattributed rather than being credited to whichever row it resembles. Anything still
+  unattributed lands under `UNATTRIBUTED` and now **withholds** the absence claim
+  (`attribution-incomplete — N measured series name no row`): a series is positive evidence the
+  instrument ran, and "instrument unable" is the one sentence a measurement falsifies. Three tests added
+  (comparator field, the refusal-note shape, unattributable).
+  *The corrected line, live:*
+  ```
+  horizon: ends 2026-11-25 23:59 local | days_left=-19.02 | sampler=live | coverage=517.1h largest_gap=45.0h
+  horizon outcome: night: measured-unjudged — a real measurement exists and the pair is not complete; ...
+                   afternoon: measured-unjudged — a real measurement exists and the pair is not complete; ...
+  ```
+  Gate 3 therefore stands **undecided on two mode-labelled baselines**, not "never spent" — which the
+  half-pair rule already forbade calling on either row alone.
+
+- **A test was pinned to the calendar and the calendar arrived: suite red at 693 tests, 1 failure.**
+  `test_the_horizon_verdict_depends_on_liveness` asserted `horizon_status(live)["expired"] is False`, i.e.
+  that the *shipped* `HORIZON_END` is still in the future. True when written, false from 2026-11-25
+  23:59:59 onward — so the suite went red on a date rather than on a behaviour change, and `make verify`
+  could not be called green. Fixed by constructing the end (`now + 86400`): the assertion now tests the
+  rule ("not yet expired ⇒ no outcome") instead of today's date, and is updated **with its history stated**
+  rather than deleted. Suite **696 OK (1 skipped)**.
+
+- **FINDING, left unfixed and blocking the resume decision: the pair's baseline leg measures HEAD, not the
+  frozen engine — and the runner the row names cannot run the capture the row names.**
+  *The engine question.* Both legs go through `run_attempt`, which has always run
+  `[python, tests/skeptic/baseline_g6_quiet.py, --series LOOP]` with `cwd=REPO` — verified at `a37e98f`
+  (the revision of the first accepted baseline) and unchanged now; `git log -S run_frozen_baseline --
+  tools/baseline_attempts.py` is empty, so the frozen leg was never wired. The capture does
+  `sys.path.insert(0, ROOT)` with `ROOT` = the repo root, and a probe confirms what that resolves to:
+  ```
+  probe engine: /home/grub/projects/minidb/minidb/engine.py        # the harness's baseline leg
+  probe engine: /tmp/minidb-d89f689/minidb/engine.py               # the frozen runner's
+  ```
+  So `2375.1` and `2460.7` are **HEAD-engine numbers at rev a37e98f/4ee198e**, whatever the row's `d89f689+`
+  identity says. They are not invalid as measurements; they are invalid as *baselines* for a pair whose
+  ceiling is `baseline/2` against the frozen regime.
+  *The instrument question.* `/tmp/minidb-d89f689` was a registered worktree whose directory had been
+  removed (prunable); pruned and recreated at `d89f689`, and both engines then measured in one session at
+  load 9.45→10.55: HEAD `LOOP median=3828.6` (spread 29.0%), frozen `LOOP median=4369.0` (spread 122.4%).
+  Both are **inadmissible** — far outside either row's band — and quoted only to show the legs are
+  measurable, never as a comparison: the difference sits inside that spread.
+  *And the runner has an import defect of its own:* `run_frozen_baseline.py` executes the target with
+  `runpy.run_path`, which does **not** put the script's own directory on `sys.path` the way
+  `python script.py` does, so `--script tests/skeptic/baseline_g6_quiet.py` dies with
+  `ModuleNotFoundError: No module named 'comparators'`. It has only ever run worktree-side
+  `baseline_g6.py`, which imports nothing local. The frozen core import, the identity stamp and the
+  module-path assertion all work; the delivery of a HEAD-side capture does not.
+  *Consequence, stated before anyone spends a window:* a `--subject-only` resume on the current baselines
+  would compare the HEAD engine against a ceiling derived from the HEAD engine — a structure that can only
+  miss, and would launder a design defect into a gate result. The ruling needed is **which engine the
+  baseline leg measures**; the implementation is then two small changes (forward the capture's argv
+  through the frozen runner, and put `tests/skeptic` on `sys.path` for it), not a redesign.

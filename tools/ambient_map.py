@@ -26,6 +26,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import time
 
@@ -66,9 +67,37 @@ HORIZON_END = (2026, 11, 25, 23, 59, 59)
 # only with its three counts attached: yes-windows per row, forwards per row, and measured series (which
 # must be zero for this outcome to be the true one).
 OUTCOME_INSTRUMENT_UNABLE = "windows-observed-instrument-unable"
+# Where an attempt lands when nothing in it names a row. Named rather than inlined so the horizon can
+# refuse to make an absence claim while one exists: an unattributed series is evidence the instrument
+# DID spend a window, so "instrument unable" would be the one sentence it falsifies.
+UNATTRIBUTED = "?"
 WATCH_LOG = os.path.expanduser("~/.minidb-pair-watch.jsonl")
 PAIR_RECORD = os.path.expanduser("~/.minidb-pair-record.jsonl")
 ATTEMPT_LOG = os.path.expanduser("~/.minidb-baseline-attempts.jsonl")
+# The identity note the sidecar writes into `refusal` ("measured-row sidecar=... identity=<row> base=...").
+REQUESTED_IDENTITY = re.compile(r"\bidentity=(\S+)")
+
+
+def attempt_identity(entry):
+    """Which row an attempt record says it measured, named the way that record names it.
+
+    Three shapes exist in the log's history: `comparator` (written now), `identity` (the early harness),
+    and -- for both accepted gate-3 baselines -- neither, with the row named only in the `identity=` note
+    the sidecar wrote into `refusal`. Reading only the first two is not a cosmetic gap: it filed two real
+    series under `?`, printed `measured=0`, and turned both rows' horizon sentence into "instrument
+    unable", which is the one claim a measurement falsifies. The note is validated against the registry,
+    so a stray identity stays unattributed instead of being credited to whichever row it resembles.
+    """
+    named = entry.get("comparator") or entry.get("identity")
+    if not named and entry.get("refusal"):
+        match = REQUESTED_IDENTITY.search(entry["refusal"])
+        named = match.group(1) if match else None
+    if not named:
+        return UNATTRIBUTED
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                    "tests", "skeptic"))
+    from comparators import COMPARATORS
+    return named if named in COMPARATORS else UNATTRIBUTED
 
 
 def forward_counts(watch_log=WATCH_LOG, attempt_log=ATTEMPT_LOG):
@@ -79,6 +108,9 @@ def forward_counts(watch_log=WATCH_LOG, attempt_log=ATTEMPT_LOG):
     of accounting is the INVOCATION, so only `launch` is counted here; `launched` minus `launch` is reported
     separately as `in_flight`, because a launch with no return line is an invocation still running when the
     watcher was stopped, and the record should name it rather than make a reader reconcile a vanished event.
+
+    A series is attributed by `attempt_identity`; anything it cannot credit lands under UNATTRIBUTED and is
+    surfaced by the horizon, never silently dropped.
     """
     forwards, returned, measured = {}, 0, {}
     if os.path.exists(watch_log):
@@ -92,7 +124,7 @@ def forward_counts(watch_log=WATCH_LOG, attempt_log=ATTEMPT_LOG):
                 except ValueError:
                     continue
                 action = entry.get("action")
-                row = entry.get("row", "?")
+                row = entry.get("row", UNATTRIBUTED)
                 if action == "launch":
                     forwards[row] = forwards.get(row, 0) + 1
                 elif action in ("launched", "measured", "invoked"):
@@ -108,7 +140,7 @@ def forward_counts(watch_log=WATCH_LOG, attempt_log=ATTEMPT_LOG):
                 except ValueError:
                     continue
                 if entry.get("values"):
-                    key = entry.get("comparator") or entry.get("identity") or "?"
+                    key = attempt_identity(entry)
                     measured[key] = measured.get(key, 0) + 1
     return forwards, sum(measured.values()), returned, measured
                             # interval. A file that stopped growing is indistinguishable from one nobody
@@ -656,6 +688,10 @@ def row_horizon_outcome(row, forwards, measured_by_row, done, live):
 
     A recorded verdict is checked FIRST: a complete pair at 16:00 followed by a dead sampler at 23:59 must
     not be relabelled "insufficient observation". Liveness then gates only claims of ABSENCE.
+
+    A series nobody can attribute also vetoes the absence claim, and for the same reason liveness does: it
+    is positive evidence that the instrument ran. Withholding the sentence is the honest move — the two
+    rows may each hold one of the unattributed series, or neither.
     """
     key = row["identity"]
     forwards_here = forwards.get(key, 0)
@@ -667,6 +703,10 @@ def row_horizon_outcome(row, forwards, measured_by_row, done, live):
         return ("%s: %s — a real measurement exists and the pair is not complete; the baseline carries past "
                 "the horizon as the row's captured load (half-pair rule) and the subject question carries "
                 "with it" % (label, OUTCOME_MEASURED_UNJUDGED))
+    if measured_by_row.get(UNATTRIBUTED):
+        return ("%s: attribution-incomplete — %d measured series in the attempt log name no row; this row's "
+                "sentence is withheld rather than claiming a window the instrument could not spend"
+                % (label, measured_by_row[UNATTRIBUTED]))
     if not live:
         return "%s: insufficient observation — the sampler was not live at the horizon" % label
     if forwards_here:

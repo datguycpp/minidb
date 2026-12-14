@@ -218,7 +218,7 @@ def run_attempt(number, comparator, sidecar=None):
     text = result.stdout + result.stderr
     record = {"attempt": number, "instrument": INSTRUMENT, "instrument_n": 7,
               "instrument_D_seconds": INSTRUMENT_D,
-              "revision": revision(), "exit": result.returncode,
+              "revision": revision(), "comparator": comparator, "exit": result.returncode,
               "seconds": round(time.time() - started, 1), "values": parse_capture(text)}
     refusal = re.search(r"baseline: (.+)", text)
     if refusal:

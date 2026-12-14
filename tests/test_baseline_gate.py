@@ -215,5 +215,41 @@ class TrailingStateTest(unittest.TestCase):
             baseline_attempts.AMBIENT, baseline_attempts.LOG = original_ambient, original_log
 
 
+class AttemptRecordAttributionTest(unittest.TestCase):
+    """The attempt record must name the row it measured, or the horizon cannot credit the series.
+
+    The consumer test (test_ambient_modes) passed for a month against a `comparator` field the producer
+    never wrote: the record on disk was the only place the gap showed, as `measured=0` over two accepted
+    series and an "instrument unable" sentence the numbers falsified. This asserts the producer's half.
+    """
+
+    STUB = ("import sys\n"
+            "print('LOOP n=7 ms: [1.0, 1.1, 1.2] median=1.1 min=1.0 max=1.2 spread=18.2%')\n"
+            "print('comparator=%s reading=0.38 delta=0.00 match=yes')\n")
+
+    def test_an_attempt_record_names_its_comparator(self):
+        directory = tempfile.mkdtemp()
+        stub = os.path.join(directory, "stub_capture.py")
+        with open(stub, "w") as handle:
+            handle.write(self.STUB)
+        original = baseline_attempts.CAPTURE
+        baseline_attempts.CAPTURE = stub
+        try:
+            record, _text = baseline_attempts.run_attempt(1, "gate3:d89f689+:0.38")
+        finally:
+            baseline_attempts.CAPTURE = original
+        self.assertEqual(record["comparator"], "gate3:d89f689+:0.38")
+        self.assertEqual(record["values"]["loop"], 1.1)
+        # And the consumer credits it: one series, one row, nothing unattributed.
+        attempts = os.path.join(directory, "attempts.jsonl")
+        with open(attempts, "w") as handle:
+            handle.write(json.dumps(record) + "\n")
+        _forwards, total, _returned, by_row = ambient_map.forward_counts(
+            os.path.join(directory, "no-watch.jsonl"), attempts)
+        self.assertEqual(total, 1)
+        self.assertEqual(by_row, {"gate3:d89f689+:0.38": 1})
+        self.assertNotIn(ambient_map.UNATTRIBUTED, by_row)
+
+
 if __name__ == "__main__":
     unittest.main()

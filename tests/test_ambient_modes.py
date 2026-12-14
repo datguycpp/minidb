@@ -81,7 +81,12 @@ class AmbientModesTest(unittest.TestCase):
             self.assertIn("no schedulable window observed", fresh["outcome"])
             dead = ambient_map.horizon_status(stale, end=past, watch_log=empty, attempt_log=empty)
             self.assertIn("insufficient observation", dead["outcome"])
-            future = ambient_map.horizon_status(live)
+            # An explicit end, because the shipped HORIZON_END is a date: this assertion held from birth
+            # until 2026-11-25 23:59 and then failed on the calendar, not on a behaviour change. The
+            # behaviour under test ("not yet expired means no outcome") is unchanged; the horizon it is
+            # demonstrated against is now constructed rather than inherited from today.
+            tomorrow = tuple(time.localtime(now + 86400)[:6])
+            future = ambient_map.horizon_status(live, end=tomorrow)
             self.assertFalse(future["expired"])
             self.assertIsNone(future["outcome"])
         finally:
@@ -207,6 +212,37 @@ class HorizonOutcomeSetTest(unittest.TestCase):
             outcome = self.horizon(paths)["outcome"]
             self.assertIn("measured-unjudged", outcome)
             self.assertIn("half-pair rule", outcome)
+        finally:
+            shutil.rmtree(directory)
+
+    def test_a_measurement_naming_its_row_only_in_the_refusal_note_is_attributed(self):
+        # The shape both accepted gate-3 baselines have: no `comparator` field, and the row named only in
+        # the sidecar note the harness wrote into `refusal`. Reading just `comparator`/`identity` filed
+        # these under `?` and printed `measured=0` over two real series.
+        note = ("measured-row sidecar=/home/grub/.minidb-sidecar-gate3_d89f689p_0.38.json "
+                "identity=gate3:d89f689+:0.38 base=0.38 — the row stays pending")
+        watch = [{"row": "gate3:d89f689+:0.38", "action": "launch"}]
+        attempts = [{"values": {"loop": 2375.1}, "exit": 0, "refusal": note}]
+        directory, paths = self.build(self.fresh_ambient(), watch, attempts)
+        try:
+            outcome = self.horizon(paths)["outcome"]
+            self.assertIn("measured-unjudged", outcome)
+            self.assertNotIn("instrument-unable", outcome)
+        finally:
+            shutil.rmtree(directory)
+
+    def test_an_unattributable_measurement_withholds_the_absence_claim(self):
+        # A series that names no registry row is still evidence the instrument ran: claiming "unable to
+        # spend a window" beside it would be the one sentence the record falsifies.
+        watch = [{"row": "gate3:d89f689+:0.38", "action": "launch"}]
+        attempts = [{"values": {"loop": 1.0}, "exit": 0,
+                     "refusal": "identity=gate3:not-a-registry-row:9.99 base=0.38"}]
+        directory, paths = self.build(self.fresh_ambient(), watch, attempts)
+        try:
+            outcome = self.horizon(paths)["outcome"]
+            self.assertIn("attribution-incomplete", outcome)
+            self.assertNotIn("instrument-unable", outcome)
+            self.assertNotIn("measured-unjudged", outcome)
         finally:
             shutil.rmtree(directory)
 
