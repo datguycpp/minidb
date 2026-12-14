@@ -115,6 +115,25 @@ def docs_stage(python):
     return {"ok": code == 0, "counts": count, "seconds": seconds, "tail": output}
 
 
+def audit_line():
+    """`verdicts: N, solo: M, upgrade-owed: K` -- the audit's obligation is counted, not grepped.
+
+    Read from the ledger's audit chain on every ritual; nothing here fails the run (the pin already
+    reds an absent or incomplete chain), it makes the count visible in the loudest channel.
+    """
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import ambient_map
+        import baseline_attempts
+        path = baseline_attempts.PAIR_RECORD
+        entries = ambient_map.load_pair_record(path) if os.path.exists(path) else []
+        counts = baseline_attempts.audit_counts(entries)
+        return "  audit  verdicts: %d, solo: %d, upgrade-owed: %d" % (
+            counts["verdicts"], counts["solo"], counts["upgrade_owed"])
+    except Exception as error:                      # a broken ledger must be loud, not silent
+        return "  audit  UNREADABLE (%s)" % error
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--iterations", type=int, default=100,
@@ -155,6 +174,7 @@ def main():
         status = "SKIP" if result.get("skip") else ("OK" if result["ok"] else "FAIL")
         print("  %-6s %-4s %-52s %6.1fs"
               % (name, status, result["counts"][:52], result["seconds"]))
+    print(audit_line())
     print("-" * 78)
     print("  RESULT: %s  (%d/%d stages)%s"
           % ("PASS" if not failed else "FAIL", passed, len(results),

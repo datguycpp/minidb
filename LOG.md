@@ -5047,3 +5047,8 @@ Nothing above the first entry was edited in the move.
   (pin's admitted forms == writer's producible forms). The writer is `record_audit(...)` in
   baseline_attempts -- driven from a temp ledger in the pin test (verdict line -> red, record_audit ->
   green, upgrade -> green). `id` is uuid, not a counter: the watcher and the harness both append.
+  **A solo stamp owes its upgrade and the artifact says so:** `record_audit(..., solo_by=...)` stamps
+  `upgrade_owed: true` (cleared by any later record that is not itself a solo base audit -- an upgrade or
+  a joint stamp). Green stays green (no lock), but the obligation is a field, not a grep: `make verify`
+  prints `audit  verdicts: N, solo: M, upgrade-owed: K` on every ritual, counted by `audit_counts` over
+  the audit chain.

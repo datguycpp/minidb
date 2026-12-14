@@ -224,6 +224,9 @@ def record_audit(path, audit_of, outcome, fields_checked, discrepancy, halves, s
               "discrepancy": discrepancy, "halves": list(halves), "t": time.time()}
     if solo_by:
         record["solo_by"] = solo_by
+    # A solo stamp owes its missing half: flagged in the artifact, cleared by any later record (an
+    # upgrade or a joint stamp) that is not itself a solo base audit.
+    record["upgrade_owed"] = bool(solo_by) and not upgrade
     with open(path, "a") as handle:
         handle.write(json.dumps(record) + "\n")
     return record
@@ -234,6 +237,28 @@ def audit_chain(entries, verdict_id):
     return [entry for entry in entries
             if entry.get("audit_of") == verdict_id
             and entry.get("type") in ("audit", "audit-upgrade")]
+
+
+def audit_counts(entries):
+    """`verdicts` / `solo` / `upgrade_owed` over the ledger -- the sweep's obligation is a field, not a grep.
+
+    solo: the verdict's latest audit record carries `solo_by`; upgrade_owed: that record still has
+    `upgrade_owed` true (no upgrade or joint stamp has been appended since).
+    """
+    counts = {"verdicts": 0, "solo": 0, "upgrade_owed": 0}
+    for entry in entries:
+        if entry.get("type") in ("audit", "audit-upgrade") or entry.get("verdict") not in ("pass", "miss"):
+            continue
+        counts["verdicts"] += 1
+        chain = audit_chain(entries, entry.get("id"))
+        if not chain:
+            continue
+        latest = chain[-1]
+        if latest.get("solo_by"):
+            counts["solo"] += 1
+        if latest.get("upgrade_owed"):
+            counts["upgrade_owed"] += 1
+    return counts
 
 
 def audit_chain_problems(entries):

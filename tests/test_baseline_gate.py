@@ -609,6 +609,19 @@ class VerdictAuditStampPinTest(unittest.TestCase):
         self.assertEqual(baseline_attempts.audit_chain_problems(
             ambient_map.load_pair_record(path)), [])
 
+    def test_a_solo_stamp_flags_upgrade_owed_and_a_later_record_clears_it(self):
+        directory = tempfile.mkdtemp()
+        path = os.path.join(directory, "pairs.jsonl")
+        with open(path, "w") as handle:
+            handle.write(json.dumps({"id": "v-1", "verdict": "pass", "launch_row": "r"}) + "\n")
+        baseline_attempts.record_audit(path, "v-1", "pass", ["n", "r"], None, ["qa"], solo_by="qa")
+        self.assertEqual(baseline_attempts.audit_counts(ambient_map.load_pair_record(path)),
+                         {"verdicts": 1, "solo": 1, "upgrade_owed": 1})
+        baseline_attempts.record_audit(path, "v-1", "pass", ["n", "r"], None, ["qa", "research"],
+                                       upgrade=True)
+        self.assertEqual(baseline_attempts.audit_counts(ambient_map.load_pair_record(path)),
+                         {"verdicts": 1, "solo": 0, "upgrade_owed": 0})
+
 
 class FrozenEnginePinTest(unittest.TestCase):
     """Refusals are discard-only, so they can land before any capture: they admit nothing."""
