@@ -31,6 +31,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tools"))
@@ -201,6 +202,73 @@ def emission_rule_frozen(spec):
     from comparators import lookup
     entry, _problem = lookup(spec)
     return EMISSION_HOLD_TOKEN in (((entry or {}).get("note") or ""))
+
+
+AUDIT_KEYS = ("outcome", "fields_checked", "discrepancy", "halves")
+AUDIT_OUTCOMES = ("pass", "fail", "unavailable")
+
+
+def record_audit(path, audit_of, outcome, fields_checked, discrepancy, halves, solo_by=None,
+                 upgrade=False):
+    """Append an audit record BESIDE the verdict line it corroborates — never editing that line.
+
+    One join field across both record types: `audit_of` names the verdict line's `id`; `type`
+    discriminates the base (`audit`) from a sweep addition (`audit-upgrade`). An audit record never
+    carries a `verdict` field — a reader grepping verdict-shaped lines would otherwise count one audit
+    twice.
+    """
+    if outcome not in AUDIT_OUTCOMES:
+        raise ValueError("audit outcome %r not in %s" % (outcome, AUDIT_OUTCOMES))
+    record = {"type": "audit-upgrade" if upgrade else "audit", "audit_of": audit_of,
+              "outcome": outcome, "fields_checked": list(fields_checked),
+              "discrepancy": discrepancy, "halves": list(halves), "t": time.time()}
+    if solo_by:
+        record["solo_by"] = solo_by
+    with open(path, "a") as handle:
+        handle.write(json.dumps(record) + "\n")
+    return record
+
+
+def audit_chain(entries, verdict_id):
+    """Every audit record joined to one verdict id — base and upgrades alike, in ledger order."""
+    return [entry for entry in entries
+            if entry.get("audit_of") == verdict_id
+            and entry.get("type") in ("audit", "audit-upgrade")]
+
+
+def audit_chain_problems(entries):
+    """The joined audit state of every verdict-shaped line. Empty list = every chain present and complete.
+
+    Audits happen after the verdict lands and the ledger is append-only, so the audit is joined TO the
+    verdict by `id`/`audit_of`, never written onto the verdict line.
+    """
+    problems = []
+    for number, entry in enumerate(entries, 1):
+        if entry.get("type") in ("audit", "audit-upgrade"):
+            if not entry.get("audit_of"):
+                problems.append("line %d: audit record with no audit_of" % number)
+            if "verdict" in entry:
+                problems.append("line %d: audit record carrying a verdict field" % number)
+            continue
+        if entry.get("verdict") not in ("pass", "miss"):
+            continue
+        if not entry.get("id"):
+            problems.append("line %d: verdict-shaped record with no id" % number)
+            continue
+        chain = audit_chain(entries, entry["id"])
+        if not chain:
+            problems.append("line %d: verdict-shaped record with no audit record joined to id %s"
+                            % (number, entry["id"]))
+            continue
+        for record in chain:
+            for key in AUDIT_KEYS:
+                if key not in record:
+                    problems.append("line %d: audit record missing %r" % (number, key))
+            if record.get("outcome") not in AUDIT_OUTCOMES:
+                problems.append("line %d: audit outcome %r" % (number, record.get("outcome")))
+            if "solo_by" in record and not (isinstance(record["solo_by"], str) and record["solo_by"]):
+                problems.append("line %d: solo_by must name the seat" % number)
+    return problems
 
 
 STRATUM_EDGES = (1.0, 1.2, 1.5, 1.8, 2.0)
@@ -738,6 +806,7 @@ def main(argv=None):
     try:
         with open(PAIR_RECORD, "a") as handle:
             handle.write(json.dumps({
+                "id": uuid.uuid4().hex,          # explicit address: audits and upgrades join on this
                 "t": time.time(), "rev": revision(), "launch_row": comparator,
                 "live_identity": ("gate3:d89f689+:%.2f" % captured_pre) if captured_pre else None,
                 "mode_label": verdict["mode_label"], "verdict": verdict.get("status"),

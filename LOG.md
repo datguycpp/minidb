@@ -5036,11 +5036,14 @@ Nothing above the first entry was edited in the move.
   seat stamps. A returning seat's first audit act is the **upgrade sweep**: every outstanding solo stamp
   gets its missing half appended, each upgrade naming who signed what. The solo/joint ratio is countable
   and a record dominated by solo stamps is itself a finding.
-  **The pin validates the stamp's SHAPE, not its presence** (`VerdictAuditStampPinTest`, tested against
-  temp ledgers): a verdict-shaped line carries an explicit `id` and an `audit` object with `outcome` in
-  `pass`/`fail`/`unavailable`, `fields_checked`, `discrepancy`, `halves`, optional `solo_by` naming the
-  seat. Verified: a scalar `audit: "solo, by research, both halves"` is red, an object missing a key is
-  red, a valid object is green. **Addressability for the upgrade:** verdict lines carry the explicit
-  `id` (assigned at write); upgrade lines are their own record type, `type: audit-upgrade` with
-  `upgrade_of: <id>`, and never carry a `verdict` field (else a grep for verdict-shaped lines counts one
-  audit twice). Upgrades append beside the stale line, never edit it.
+  **The pin validates the JOINED audit state, not a stamp on the verdict line** (`VerdictAuditStampPinTest`
+  + `audit_chain_problems`): the writer stamps `id` (uuid4 hex) on every pair line; audit records are
+  appended lines joined by `audit_of` == that `id` with `type` discriminating base (`audit`) from sweep
+  additions (`audit-upgrade`) -- one canonical join field, never two names -- and never carry a `verdict`
+  field. A verdict-shaped line is green when its chain supplies the full object (`outcome` in
+  `pass`/`fail`/`unavailable`, `fields_checked`, `discrepancy`, `halves`, optional `solo_by`); absent or
+  incomplete chain = loud-pending red. The on-line `audit`-object branch is REMOVED: audits happen after
+  the verdict and the ledger is append-only, so an inline object was a state no writer could ever emit
+  (pin's admitted forms == writer's producible forms). The writer is `record_audit(...)` in
+  baseline_attempts -- driven from a temp ledger in the pin test (verdict line -> red, record_audit ->
+  green, upgrade -> green). `id` is uuid, not a counter: the watcher and the harness both append.

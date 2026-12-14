@@ -159,6 +159,7 @@ class TrailingStateTest(unittest.TestCase):
         self.assertEqual(rows[-1]["hold"], "rule-not-frozen")
         self.assertIsNone(rows[-1]["rule_landing_rev"])
         self.assertFalse(rows[-1]["rev_admissible"])
+        self.assertTrue(rows[-1].get("id"), "the pair writer stamps an id: audits join on it")
 
     def test_a_post_landing_pair_counts_in_its_sequence(self):
         # With the boundary released (a landing rev set and a clean tree) the same pair reads 1/5.
@@ -579,35 +580,34 @@ class RuleBoundaryHoldTest(unittest.TestCase):
 
 
 class VerdictAuditStampPinTest(unittest.TestCase):
-    """A verdict-shaped record without a valid audit stamp is a loud-pending red, not a blank that reads as pass."""
+    """A verdict-shaped record whose audit chain is absent or incomplete is a loud-pending red.
 
-    AUDIT_KEYS = ("outcome", "fields_checked", "discrepancy", "halves")
+    The audit is joined TO the verdict (the ledger is append-only and audits happen after the verdict),
+    so the pin reads the chain by `id` -> `audit_of`, never an inline `audit` object.
+    """
 
-    def test_every_verdict_shaped_record_carries_an_audit_stamp(self):
+    def test_every_verdict_shaped_record_carries_a_complete_audit_chain(self):
         path = baseline_attempts.PAIR_RECORD
         if not os.path.exists(path):
             return
-        for number, entry in enumerate(ambient_map.load_pair_record(path), 1):
-            if entry.get("type") == "audit-upgrade":
-                # Upgrades are their own record type: they must address a verdict line and must never
-                # carry a verdict of their own (a later grep for verdict-shaped lines would count
-                # one audit twice).
-                self.assertIn("upgrade_of", entry, "line %d: audit-upgrade with no upgrade_of" % number)
-                self.assertNotIn("verdict", entry, "line %d: audit-upgrade carrying a verdict field" % number)
-                continue
-            if entry.get("verdict") not in ("pass", "miss"):
-                continue
-            self.assertIn("id", entry, "line %d: verdict-shaped record with no id" % number)
-            stamp = entry.get("audit")
-            self.assertIsInstance(stamp, dict,
-                                  "line %d: verdict-shaped record with no audit stamp" % number)
-            for key in self.AUDIT_KEYS:
-                self.assertIn(key, stamp, "line %d: audit stamp missing %r" % (number, key))
-            self.assertIn(stamp["outcome"], ("pass", "fail", "unavailable"),
-                          "line %d: audit outcome %r" % (number, stamp["outcome"]))
-            if "solo_by" in stamp:
-                self.assertTrue(isinstance(stamp["solo_by"], str) and stamp["solo_by"],
-                                "line %d: solo_by must name the seat" % number)
+        problems = baseline_attempts.audit_chain_problems(ambient_map.load_pair_record(path))
+        self.assertEqual(problems, [], "\n".join(problems))
+
+    def test_the_audit_writer_produces_a_chain_the_pin_accepts(self):
+        # Drive the real path: verdict line with an id, record_audit() appends, the pin reads green.
+        directory = tempfile.mkdtemp()
+        path = os.path.join(directory, "pairs.jsonl")
+        with open(path, "w") as handle:
+            handle.write(json.dumps({"id": "v-1", "verdict": "pass", "launch_row": "r"}) + "\n")
+        self.assertTrue(baseline_attempts.audit_chain_problems(
+            ambient_map.load_pair_record(path)))                     # no audit joined -> red
+        baseline_attempts.record_audit(path, "v-1", "pass", ["n", "r"], None, ["qa", "research"])
+        self.assertEqual(baseline_attempts.audit_chain_problems(
+            ambient_map.load_pair_record(path)), [])
+        baseline_attempts.record_audit(path, "v-1", "pass", ["n", "r"], None, ["research"],
+                                       solo_by="qa", upgrade=True)
+        self.assertEqual(baseline_attempts.audit_chain_problems(
+            ambient_map.load_pair_record(path)), [])
 
 
 class FrozenEnginePinTest(unittest.TestCase):
