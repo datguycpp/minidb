@@ -101,6 +101,21 @@ def record(path, payload):
         handle.write(json.dumps(payload) + "\n")
 
 
+def ledger_stop(watch_log, spec, error):
+    """The stop that used to leave no durable trace.
+
+    Every other stop stamps the watch log (`instrument-refused`, `unexpected-exit-N`); the ledger
+    refusal printed and returned. The horizon's liveness counts are computed FROM that log, so a
+    watcher stopped on a torn ledger was indistinguishable, to the sentence-reader, from one that
+    never launched. The watch log is a separate ledger, so recording here does not touch the torn
+    file. No `launch` line is written before this point -- `verdict_exists` reads the ledger at the
+    top of poll, before anything launches -- so the stop cannot leave a dangling in-flight launch.
+    """
+    print("pair_watch: ledger REFUSED — %s. Stopping: a torn ledger is not a window." % error, flush=True)
+    record(watch_log, {"t": time.time(), "rev": revision(), "row": spec, "action": "stop",
+                       "reason": "ledger-refused", "error": str(error), "t_end": time.time()})
+
+
 def poll(spec, base, tolerance, dry_run=False, watch_log=WATCH_LOG):
     """Returns "wait", "spent" or "stop".
 
@@ -180,7 +195,7 @@ def main(argv=None):
         try:
             outcome = poll(args.comparator, base, tolerance, args.dry_run, args.log)
         except ambient_map.PairRecordError as error:
-            print("pair_watch: ledger REFUSED — %s. Stopping: a torn ledger is not a window." % error)
+            ledger_stop(args.log, args.comparator, error)
             return 0                       # clean stop; Restart=on-failure must not loop into it
         return 0 if outcome == "spent" else (2 if outcome == "stop" else 3)
     while True:
@@ -189,7 +204,7 @@ def main(argv=None):
         except ambient_map.PairRecordError as error:
             # The ledger gates verdicts now. A torn line stops this watcher the same way an
             # instrument refusal does — cleanly, so the supervisor does not restart it into the wall.
-            print("pair_watch: ledger REFUSED — %s. Stopping: a torn ledger is not a window." % error)
+            ledger_stop(args.log, args.comparator, error)
             return 0
         if outcome == "spent":
             print("pair_watch: a pair ran; stopping this watcher (one spend per launch by design)")

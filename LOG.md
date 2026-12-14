@@ -4757,3 +4757,25 @@ Nothing above the first entry was edited in the move.
   suite goes red.
   Suite **712 OK (1 skipped)**; live `--modes` unchanged (`night: measured-unjudged; afternoon:
   measured-unjudged`).
+
+- **The ledger stop now stamps the watch log (@security's catch), and the zero-forward sentence it makes
+  reachable contradicts itself.** `pair_watch`'s two `PairRecordError` handlers printed and returned
+  without a durable trace, while every other stop writes one (`instrument-refused`,
+  `unexpected-exit-N`) — and the horizon's liveness counts are computed from that log, so a watcher
+  stopped on a torn ledger was indistinguishable from one that never launched. `ledger_stop()` now
+  records `{t, rev, row, action: "stop", reason: "ledger-refused", error, t_end}` before returning 0:
+  `row` because the handler in `main()` has no `entry` in scope (@qa's shape), only `action: "launch"`
+  is counted as a forward (so a stop line cannot be miscounted — @qa verified), and the refusal point
+  is pre-launch because `verdict_exists` reads the ledger at the top of `poll`, so no dangling
+  in-flight launch can be left. Test: `test_a_ledger_stop_is_recorded_with_its_row_and_never_launches`
+  asserts the log holds exactly one `stop` line with its row, `reason=ledger-refused`, `t_end`, and
+  that `forward_counts` reports zero forwards for it. Suite **713 OK (1 skipped)**.
+  *A gap the frozen sentence has, now that zero forwards is a recorded state rather than a silence:*
+  with a row at `yes_runs=690` and `forwards=0`, `row_horizon_outcome` prints
+  `night: no schedulable window observed (690 candidate window(s) at 0 forwards)` — the sentence says
+  no window was observed while the same line names 690 of them. Verified directly against the function
+  (`row_horizon_outcome(row, {}, {}, {}, True)`). The zero-forward branch was written when 0 forwards
+  meant "the watcher never ran"; a recorded `ledger-refused` stop makes 0 forwards a *stand-down*, which
+  is the instrument-unable case with its count already at zero. Not changed — the vocabulary is frozen
+  and @default's — but flagged: either the empty-forward branch needs the `yes_runs > 0` guard or the
+  sentence should not claim absence while printing candidates.

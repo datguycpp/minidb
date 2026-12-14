@@ -339,6 +339,36 @@ class TornLedgerTest(unittest.TestCase):
         with self.assertRaises(ambient_map.PairRecordError):
             ambient_map.completed_pairs(self.torn())
 
+    def test_a_ledger_stop_is_recorded_with_its_row_and_never_launches(self):
+        # Every other stop stamps the watch log; this one used to print and return, leaving the
+        # horizon's liveness counts unable to tell a stood-down watcher from one that never launched.
+        import pair_watch
+        directory = tempfile.mkdtemp()
+        watch_log = os.path.join(directory, "watch.jsonl")
+        ambient = os.path.join(directory, "ambient.jsonl")
+        now = time.time()
+        with open(ambient, "w") as handle:
+            for index in range(60):
+                handle.write(json.dumps({"t": now - 300 + index * 5, "load": 0.35}) + "\n")
+        originals = (pair_watch.PAIR_RECORD, pair_watch.AMBIENT)
+        pair_watch.PAIR_RECORD, pair_watch.AMBIENT = self.torn(), ambient
+        try:
+            code = pair_watch.main(["--comparator", "gate3:d89f689+:0.38", "--once",
+                                    "--log", watch_log])
+        finally:
+            pair_watch.PAIR_RECORD, pair_watch.AMBIENT = originals
+        self.assertEqual(code, 0)
+        with open(watch_log) as handle:
+            lines = [json.loads(line) for line in handle if line.strip()]
+        self.assertEqual([line["action"] for line in lines], ["stop"])   # pre-launch: nothing dangles
+        self.assertEqual(lines[0]["reason"], "ledger-refused")
+        self.assertEqual(lines[0]["row"], "gate3:d89f689+:0.38")
+        self.assertIn("t_end", lines[0])
+        # qa's check: a stop line is not a forward, so the count falls for the honest reason.
+        forwards, _measured, _returned, _by_row = ambient_map.forward_counts(
+            watch_log, os.path.join(directory, "no-attempts.jsonl"))
+        self.assertEqual(forwards, {})
+
 
 class FrozenRunTest(unittest.TestCase):
     """The baseline leg must run the frozen engine, and the stamp it produces must reach the record."""
