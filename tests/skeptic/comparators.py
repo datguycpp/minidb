@@ -79,8 +79,10 @@ COMPARATORS = {
                  "discard at exit 5-min > 1.02, subject read >=90s after the baseline exits, reset on "
                  "discard/simulated. The no-code audit condition is the 0.72 row's too: correlate the "
                  "five ratios against baseline_pre_load5 before reading any verdict -- if they "
-                 "correlate the sequence is instrument-contaminated, not an engine result. No "
-                 "parameter above moved."),
+                 "correlate the sequence is instrument-contaminated, not an engine result. The "
+                 "five-point guard is a gross-drift detector only: the powered regression is the "
+                 "accumulated ledger of every admissible pair ever recorded. No parameter above "
+                 "moved."),
     },
     "gate3:d89f689+:0.72": {
         "gate": "gate3",
@@ -116,7 +118,13 @@ COMPARATORS = {
                  "any verdict, correlate the five ratios against baseline_pre_load5 (recorded at both "
                  "ends on every pair). If they correlate, in-pair normalisation did not remove load "
                  "response and the sequence reads as instrument-contaminated, not as an engine "
-                 "result."),
+                 "result. That five-point guard is a gross-drift detector only: at N=5 even a naive "
+                 "significance threshold needs |r| >= 0.88, which random five-point sets clear by "
+                 "luck, so it sees near-deterministic contamination and nothing marginal. The powered "
+                 "regression is the accumulated ledger -- every admissible pair ever recorded, "
+                 "simulated excluded, over the fields already stamped (baseline_pre_load5, "
+                 "delta_signed, inter_leg_seconds) -- which gains sample across evenings while each "
+                 "verdict stays on its five."),
     },
 }
 

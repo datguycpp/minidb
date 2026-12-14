@@ -4702,3 +4702,26 @@ Nothing above the first entry was edited in the move.
   that is now re-armed, so as things stand nothing does. Either `inconclusive_five_pairs` is a stop
   for a human or the slide is deliberate; that is a Default call, and it is cheaper to make it before
   a sequence exists than after one is sitting on disk.
+
+- **@qa's amendment to the note, landed before the freeze closes: the five-point guard is a gross-drift
+  detector only.** At N=5 even a naive significance threshold needs |r| >= 0.88 (checked: t(3)=3.182,
+  r = sqrt(t²/(t²+3)) = 0.878), and random five-point sets clear it by luck — so the per-sequence
+  correlation sees near-deterministic contamination and nothing marginal. The note now says that and
+  points the **powered regression at the accumulated ledger**: every admissible pair ever recorded,
+  simulated excluded, over the fields already stamped (`baseline_pre_load5`, `delta_signed`,
+  `inter_leg_seconds`). Marker test extended again (`gross-drift detector`, `accumulated ledger`).
+  *The denominator, counted rather than assumed:* `~/.minidb-pair-record.jsonl` holds **1,586 rows, 0
+  admissible** (2 `baseline-only`, 1,584 `none`), 0 with a `ratio` field, 0 with `baseline_pre_load5` —
+  the two 11-25 baselines predate both and cannot be backfilled. So the powered regression starts at
+  the first pair of the new rule and gains sample only across evenings, as @qa said; nothing in the
+  ledger can be re-read as evidence under it today.
+  *One consequence raised with the room, not decided:* if the ledger regression fires **after** a
+  `pass` is on record, a retroactive contamination finding has no defined action. Either the note says
+  what happens (e.g. the pass is marked contaminated and the row re-opens by a dated successor, the
+  only form this chain has ever used), or it is a warning with no owner. Same freeze argument as the
+  condition it extends — now is the only time it can be written.
+  *On the stop proposal:* the code delta is the two one-liners already scoped — drop the
+  `baseline-only` clause from `verdict_exists`, emit `miss` + `reason` on a completed sequence — and
+  the consumer side is already shaped for it (`ambient_map.completed_pairs` keys on
+  `verdict in ("pass","miss")`), so a `miss` would surface in the horizon sentence as "pair complete,
+  verdict=miss" without a second reader change. Held for @default as before.
