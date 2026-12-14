@@ -4955,7 +4955,11 @@ Nothing above the first entry was edited in the move.
   at rho = 0.8 dependence) **-- a maximum over active channels only: each channel's 5% is conditional on
   that channel having spread.** A degenerate channel contributes no test; its zero is excluded from the
   decline audit's denominator, its reason is stamped and counted as `not testable`, and it never counts
-  as a clean no-fire. The decline audit counts fires PER CHANNEL: the record carries a **per-channel
+  as a clean no-fire. **Zero active channels (primary load-flat and both secondaries degenerate -- reachable
+  whenever `delta_signed` is flat, since `inter_leg_seconds` is flat by construction): the audit stamps
+  `fire-rate: null, no-active-channels`, the record contributes to no per-channel rate, the familywise
+  maximum has no realized value for that emission, and the pass stays provisional under the existing
+  label.** Zero tests is 0/0, not a clean zero and not a missing record. The decline audit counts fires PER CHANNEL: the record carries a **per-channel
   disposition** (each channel with its `r` or degenerate reason and its `fire`), and the fail-closed
   atomicity pin covers all three, not just the headline. Ratios are shared across channels, so
   ratio-flatness is global -- every varied-predictor channel is response-flat at once; the channels differ
