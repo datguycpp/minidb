@@ -4893,11 +4893,18 @@ Nothing above the first entry was edited in the move.
      in the emitting row's note, **the sentence's own marker pin** (every pre-registered rule lands with
      its marker test; the pin is the guard attached at birth -- the token gate trips forgetting, the pin
      trips editing), and this LOG entry declaring the window (*"red on main until commit 2, closed within
-     this sitting"*). Nothing else rides it -- the sentence CANNOT be moved to commit 2
-     (the boundary must name the sentence-bearing commit, and a commit cannot name its own hash), so the
-     registration's declaration is what owns the red window instead of a tolerance. During the red window
-     the pin is green (commit 1 itself puts the markers in the note), so main's one red signal stays the
-     fail-atomic test -- one red, one meaning.
+     this sitting"*). **The emission-time regression implementation lands here too, with its
+     emission-path tests** -- compute `r`, stamp `n`/`r`/`r_crit(n)`/fields/timestamp/ledger-path, the
+     five ratios and the predictor's range (min/max) into the verdict record; the tests drive the emission
+     path from temp ledgers (the TornLedgerTest pattern), never only the helper. It is dormant through the
+     red window (no boundary -> no admissible pair -> no emission), and it is what the sentence describes.
+     **Nothing unrelated rides it** -- the sentence CANNOT be moved to commit 2 (the boundary must name
+     the sentence-bearing commit, and a commit cannot name its own hash), so the registration's declaration
+     is what owns the red window instead of a tolerance. The old "nothing else" grew from the lossless-reset
+     constraint, which the parent-restore dissolved: the closure's only surviving delta is LOG.md whatever
+     commit 1 carried, so what remains is hygiene, not survivability. During the red window the pin is green
+     (commit 1 itself puts the markers in the note), so main's one red signal stays the fail-atomic test --
+     one red, one meaning.
   2. **Commit 2:** `RULE_LANDING_REV` set to commit 1's hash, hash named in LOG. Until it lands
      `test_a_token_without_a_resolvable_boundary_is_a_red_suite` is red on main -- deliberately, and the
      red is loud: it stops the room's own landing ritual, while a "pending" tolerance would return a
@@ -4907,8 +4914,9 @@ Nothing above the first entry was edited in the move.
     into a closure commit** (`ALLOW_AMEND=1`), then push -- the only hook-legal carrier at `ahead == 1`, and
     it lands the sentence in pushed history rather than in a dangling object. **The strip is a file
     restore, not an edit:** every file commit 1 touched is restored byte-identical from `<commit1>^`
-    (sentence, token and pin together -- a hand-shaped "token stripped" would leave the rule text live in
-    the note under a green suite, a registry that looks landed while LOG says abandoned), and the amend's
+    (sentence, token, pin and the regression implementation together -- a hand-shaped "token stripped"
+    would leave the rule text live in the note under a green suite, a registry that looks landed while
+    LOG says abandoned), and the amend's
     only surviving delta is the LOG abandonment entry carrying the sentence text verbatim. The audit is
     one command: `git diff <commit1>^ <closure> -- ':(exclude)LOG.md'` must be empty. The closure line
     reads "declared, closed pre-push, never red on main". `git reset --hard origin/main` only if the clone
@@ -4923,3 +4931,24 @@ Nothing above the first entry was edited in the move.
     leaves no live record of it -- the record the room reads, not the history it can grep.
   Nothing else restores green: commit 2 completes the conversion, amend-to-closure or revert undoes it,
   and the fail-atomic test is keyed to the token in both directions.
+  **The regression's own failure dispositions (2x2, total -- every reachable state has its stamp):**
+  | predictor (`pre_load5`) | ratios | stamp |
+  |---|---|---|
+  | varied | varied | compute `r`; `fire: r >= r_crit(n)`, stamp `n`, `r`, `r_crit(n)`, fields, timestamp, ledger path, the five ratios and the load range (min/max) |
+  | varied | flat | `r: null`, `degenerate: response-flat`, `fire: false` -- the *strongest* no-fire, evidence beyond any r |
+  | flat | varied | `fire: null`, `degenerate: load-flat`, reason `load-range-degenerate` -- not testable, not evidence |
+  | flat | flat | load governs: `fire: null`, `degenerate: load-flat`, reason `load-range-degenerate` |
+  Reader rule: **gate on `fire`'s own value, never on `r`'s nullness** -- `r: null` with `fire: false` is
+  possible and is the best evidence the instrument can produce; `null` = not testable, `false` = tested, no
+  fire. A computed-r false is evidence in proportion to its stamped load range (a 0.05-wide cluster false
+  tested almost nothing; false-fire rate is scale-free ~5% either way); a response-flat false is not
+  discounted for lacking an r.
+  **Every other regression failure is fail-closed at emission:** an unexpected exception, unparseable
+  inputs, anything that prevents computing the stamp -> the verdict is refused (exit 6, the clean stop),
+  never emitted unstamped. **A verdict record exists => its stamp exists, written in the same record**,
+  pinned by a test asserting every verdict-shaped record carries `n`, `r`, `r_crit(n)`, fields, timestamp
+  and ledger-path. Riders: the implementation lands with its emission-path tests (temp ledgers), and the
+  first genuine verdict after commit 2 gets a seat-level stamp audit -- @research: field presence, the
+  degenerate split, recomputable r; @qa: `r` recomputable from the stamped inputs, threshold equal to
+  r_crit at that n, ledger path agreeing with the pair lines' `pair_record`, ranges read beside the
+  false.
