@@ -4943,11 +4943,19 @@ Nothing above the first entry was edited in the move.
   sensitivity difference can drive the ratio through `delta_signed` while baseline load stays flat -- so the
   null reason must name the CHANNEL it is degenerate in, never carry the unqualified word `load`. Nothing
   demanded the old string yet; commit 1's pin demands the renamed one.)
+  **The secondary channels' degenerate strings, named here because the pin demands exact strings:**
+  `baseline-load-range-degenerate` (primary `baseline_pre_load5` flat), `delta-flat-degenerate`
+  (`delta_signed` flat), `inter-leg-degenerate-by-construction` (`inter_leg_seconds` flat -- the expected
+  state, see below). Pin, schema and code name the same states from the first commit they exist in; a
+  guard demanding a string the block never named is the marker class inverted.
   **Three channels, one primary:** `baseline_pre_load5` is the fire-gating test (two-sided 5%, df = n-2) --
   the same field the emission five-point guard reads, so both arms gate on the same channel;
   `delta_signed` and `inter_leg_seconds` are secondaries, same dispositions, own declared 5% each.
   Familywise bound for the three-test emission structure: <= 14.3% (1 - 0.95^3 = 14.26%; ~13.3% measured
-  at rho = 0.8 dependence). The decline audit counts fires PER CHANNEL: the record carries a **per-channel
+  at rho = 0.8 dependence) **-- a maximum over active channels only: each channel's 5% is conditional on
+  that channel having spread.** A degenerate channel contributes no test; its zero is excluded from the
+  decline audit's denominator, its reason is stamped and counted as `not testable`, and it never counts
+  as a clean no-fire. The decline audit counts fires PER CHANNEL: the record carries a **per-channel
   disposition** (each channel with its `r` or degenerate reason and its `fire`), and the fail-closed
   atomicity pin covers all three, not just the headline. Ratios are shared across channels, so
   ratio-flatness is global -- every varied-predictor channel is response-flat at once; the channels differ
