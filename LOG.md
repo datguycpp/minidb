@@ -4898,6 +4898,13 @@ Nothing above the first entry was edited in the move.
      five ratios and the predictor's range (min/max) into the verdict record; the tests drive the emission
      path from temp ledgers (the TornLedgerTest pattern), never only the helper. It is dormant through the
      red window (no boundary -> no admissible pair -> no emission), and it is what the sentence describes.
+     **Commit 1 also carries the two verdict-semantics changes, with their tests** (pre-registered at
+     LOG:4693-4694, endorsed four seats, reader already built for `miss`): `miss` + `reason` emission
+     (`inconclusive_five_pairs` vs `insufficient_pairs`, ratios and spread printed on a miss) and the
+     `baseline-only` clause drop from `verdict_exists` (pair_watch.py:73, :94) -- the stop rule the whole
+     procedure presumes IS those two changes; without them the first aborted subject stops the watcher
+     permanently on a row that can never reach five, and the first completed-failed sequence emits
+     `undecided`, the watcher continues, and the trailing five slides. Same one-item-with-tests discipline.
      **Nothing unrelated rides it** -- the sentence CANNOT be moved to commit 2 (the boundary must name
      the sentence-bearing commit, and a commit cannot name its own hash), so the registration's declaration
      is what owns the red window instead of a tolerance. The old "nothing else" grew from the lossless-reset
