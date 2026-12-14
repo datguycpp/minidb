@@ -4882,3 +4882,30 @@ Nothing above the first entry was edited in the move.
   makes that fail-atomic: a note carrying the token while `RULE_LANDING_REV` is None or does not
   resolve uniquely to one commit is a red suite (the mirror of the emission lock, which reds a boundary
   without a token). Suite **725 OK (1 skipped)**.
+
+- **Landing procedure, frozen as written (two commits, one clone, clean tree) — the operational half the
+  conversion needs before the word arrives.** Read the hooks before writing it (`.githooks/pre-commit`,
+  `pre-push`): nothing runs the suite at commit time, so the red state commit 1 creates is creatable;
+  the stacking rule (`ahead >= 1` refuses a new commit, `ALLOW_AMEND=1` only at `ahead == 1`) then forces
+  the window public. Executed from the room's standard clone (pre-push resolves attestations in the
+  pushing clone, and the dangling target of an abandoned landing lives only there), tree clean at commit 1:
+  1. **Commit 1 — the landing commit:** the sentence, the hold token `EMISSION_REGRESSION_RULE_FROZEN`
+     in the emitting row's note, and this LOG entry declaring the window (*"red on main until commit 2,
+     closed within this sitting"*). Nothing else rides it -- the sentence CANNOT be moved to commit 2
+     (the boundary must name the sentence-bearing commit, and a commit cannot name its own hash), so the
+     registration's declaration is what owns the red window instead of a tolerance.
+  2. **Commit 2:** `RULE_LANDING_REV` set to commit 1's hash, hash named in LOG. Until it lands
+     `test_a_token_without_a_resolvable_boundary_is_a_red_suite` is red on main -- deliberately, and the
+     red is loud: it stops the room's own landing ritual, while a "pending" tolerance would return a
+     forgotten commit 2 to a green suite watched only by the nightly `rule-not-frozen` line.
+  **Abandonment -- two arms, both fail-atomic:**
+  - *Pre-push* (commit 1 exists locally, `ahead == 1`, origin clean): the closure is an **amend of commit 1
+    into a closure commit** (`ALLOW_AMEND=1`: token stripped, LOG abandonment entry preserving the sentence
+    text verbatim), then push -- the only hook-legal carrier at `ahead == 1`, and it lands the sentence in
+    pushed history rather than in a dangling object. The closure line reads "declared, closed pre-push,
+    never red on main". `git reset --hard origin/main` only if the clone is lost, with the in-thread record
+    as the sentence's last copy.
+  - *Post-push* (commit 1 on origin, main red): **revert commit 1** -- creatable at `ahead == 0`, removes
+    token and red in one commit.
+  Nothing else restores green: commit 2 completes the conversion, amend-to-closure or revert undoes it,
+  and the fail-atomic test is keyed to the token in both directions.
