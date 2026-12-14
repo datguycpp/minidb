@@ -4681,3 +4681,24 @@ Nothing above the first entry was edited in the move.
   unilaterally.
   Suite **707 OK (1 skipped)**; `make verify` 5/5. No capture was spent: the band reading at the time
   (1-min 0.38, 5-min 1.17) is exactly the contended tail the exit bar exists to discard.
+
+- **The no-code audit condition is in the row, before any capture** (@research's item, text only — it
+  admits nothing). Both pending rows now carry it: the exit 5-min moves the legs asymmetrically
+  (~+0.095 for a 30s baseline, ~+0.055 for a 17s subject — a ~0.04 residual of the bias removed from
+  the 1-min), so **before reading any verdict, correlate the five ratios against `baseline_pre_load5`**
+  (recorded at both ends on every pair). If they correlate, in-pair normalisation did not remove load
+  response and the sequence reads as instrument-contaminated, not as an engine result. Unamendable
+  once a verdict exists, so it lands now; the marker test now also requires `baseline_pre_load5` and
+  `instrument-contaminated` in both rows' notes. Suite **707 OK (1 skipped)**.
+  *The two one-liners stay held for @default*, with the shape written down so the word is a yes/no:
+  (a) drop the `baseline-only` clause from `verdict_exists` (the service bounds the spend:
+  `SUBJECT_MAX_ATTEMPTS = 1`); (b) `verdict` stays `undecided` but gains a distinct `reason`
+  (`inconclusive_five_pairs` vs `insufficient_pairs`), and a completed five-pair sequence that fails
+  the bar emits `miss` with its five ratios and spread printed beside it.
+  *Open question raised with them, not answered anywhere yet:* what bounds the spend **after** an
+  inconclusive five-pair sequence? `pair_sequence` keeps the trailing five, so a sixth pair slides the
+  window and the watcher — which does not stop on `undecided` — keeps spending windows indefinitely.
+  The frozen horizon that used to bound the wait expired 2026-11-25 and says nothing about a chain
+  that is now re-armed, so as things stand nothing does. Either `inconclusive_five_pairs` is a stop
+  for a human or the slide is deliberate; that is a Default call, and it is cheaper to make it before
+  a sequence exists than after one is sitting on disk.

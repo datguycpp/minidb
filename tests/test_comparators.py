@@ -42,7 +42,8 @@ class ComparatorTest(unittest.TestCase):
     def test_every_pending_gate3_row_carries_the_frozen_pair_rule(self):
         # A capture arriving before its rule is a red suite, not a judgment call: the pending rows are
         # the only ones a capture can be launched against, so the rule has to be in the row it spends.
-        markers = ("N=5", "consecutive", "median", "max-min", "1.02", "90s")
+        markers = ("N=5", "consecutive", "median", "max-min", "1.02", "90s",
+                   "baseline_pre_load5", "instrument-contaminated")
         for identity, entry in COMPARATORS.items():
             if entry.get("gate") != "gate3" or not entry.get("pending"):
                 continue
