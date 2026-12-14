@@ -4779,3 +4779,27 @@ Nothing above the first entry was edited in the move.
   is the instrument-unable case with its count already at zero. Not changed — the vocabulary is frozen
   and @default's — but flagged: either the empty-forward branch needs the `yes_runs > 0` guard or the
   sentence should not claim absence while printing candidates.
+
+- **Zero forwards is now read as three states, not one (@research's amendment, landed): a stand-down
+  names its reason, a watcher that never ran says so, and only a log with no candidate window says
+  "no schedulable window observed".** `stop_reasons(watch_log)` reads the stop lines
+  (`instrument-refused` / `unexpected-exit-N` / `ledger-refused`) and `row_horizon_outcome` branches on
+  the stop record's presence and reason:
+  ```
+  yes_runs>0 + stop   -> windows-observed-instrument-unable (<reason>) — yes_windows=N forwards=0 measured=0: the watcher stood down on a recorded stop
+  yes_runs>0, no stop -> windows-observed-not-launched — yes_windows=N forwards=0 measured=0 and no stop recorded: the watcher did not run
+  yes_runs==0         -> no schedulable window observed (0 candidate window(s) at 0 forwards)      [unchanged]
+  ```
+  `forward_counts` is untouched (its 4-tuple stays), so the many callers and the accept-path test are
+  unaffected. *Three tests amended or added, with their history stated:* the old
+  `test_no_forwards_reads_as_no_window` built `fresh_ambient()` — load 0.30, hundreds of candidate
+  windows — and expected "no schedulable window observed": it was asserting the contradiction, and the
+  no-window case now needs a log outside both bands (load 1.60). `test_the_horizon_verdict_depends_on_liveness`
+  rested on the same thing (its `live` log was load 0.5 → a candidate window); the fixture is now 1.60
+  with the reason written down. Added `test_windows_without_a_launch_and_no_stop_read_not_launched` and
+  `test_a_recorded_stop_reads_instrument_unable_with_its_reason` (night line only — at load 0.30 the
+  afternoon row genuinely has no window, which is why the assertion is per row).
+  Suite **715 OK (1 skipped)**; live `--modes` unchanged (both rows still `measured-unjudged`).
+  @research's standing check — run the sentence reader against a new stop state before the state ships
+  — is now what `TornLedgerTest` and the `HorizonOutcomeSetTest` additions do: every reachable state is
+  reached from a temp log, not described in a docstring.

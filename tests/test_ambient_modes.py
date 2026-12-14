@@ -71,7 +71,10 @@ class AmbientModesTest(unittest.TestCase):
         # A dead sampler must never launder itself into a deadline: expired + live is a box finding,
         # expired + stale is "insufficient observation", and a frozen file cannot earn the first.
         now = time.time()
-        live = write_log([(now - 600 + i * 5, 0.5) for i in range(120)])
+        # 1.60, not 0.5: at 0.5 the night row has a candidate window and zero forwards, whose honest
+        # sentence is now "windows-observed-not-launched". This assertion used to rest on the
+        # zero-forward branch calling that same state "no schedulable window observed".
+        live = write_log([(now - 600 + i * 5, 1.60) for i in range(120)])
         stale = write_log([(now - 10 ** 6, 0.5)])
         past = (2026, 11, 1, 0, 0, 0)
         try:
@@ -186,10 +189,39 @@ class HorizonOutcomeSetTest(unittest.TestCase):
         now = time.time()
         return [(now - 7195 + index * 5, 0.30) for index in range(1440)]
 
-    def test_no_forwards_reads_as_no_window(self):
-        directory, paths = self.build(self.fresh_ambient(), [], [])
+    def test_no_schedulable_window_reads_as_no_window(self):
+        # A log the rows never read `yes` on. This test used to build fresh_ambient() -- load 0.30,
+        # hundreds of candidate windows -- and expect "no schedulable window observed". It was
+        # asserting the contradiction the zero-forward branch carried: the sentence claimed absence
+        # while its own count on the line named the candidates. Amended with the correction.
+        busy = [(time.time() - 7195 + index * 5, 1.60) for index in range(1440)]
+        directory, paths = self.build(busy, [], [])
         try:
             self.assertIn("no schedulable window observed", self.horizon(paths)["outcome"])
+        finally:
+            shutil.rmtree(directory)
+
+    def test_windows_without_a_launch_and_no_stop_read_not_launched(self):
+        # Candidate windows existed and the watcher never ran: a distinct state from "no window".
+        directory, paths = self.build(self.fresh_ambient(), [], [])
+        try:
+            night = [line for line in self.horizon(paths)["per_row_outcomes"]
+                     if line.startswith("night")][0]
+            self.assertIn("windows-observed-not-launched", night)
+            self.assertNotIn("no schedulable window observed", night)
+        finally:
+            shutil.rmtree(directory)
+
+    def test_a_recorded_stop_reads_instrument_unable_with_its_reason(self):
+        # A stand-down with zero forwards is the instrument-unable state with its count already at
+        # zero -- the stop line's reason is what tells it apart from a watcher nobody started.
+        watch = [{"row": "gate3:d89f689+:0.38", "action": "stop", "reason": "ledger-refused"}]
+        directory, paths = self.build(self.fresh_ambient(), watch, [])
+        try:
+            night = [line for line in self.horizon(paths)["per_row_outcomes"]
+                     if line.startswith("night")][0]
+            self.assertIn("windows-observed-instrument-unable (ledger-refused)", night)
+            self.assertNotIn("no schedulable window observed", night)
         finally:
             shutil.rmtree(directory)
 

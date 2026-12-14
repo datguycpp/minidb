@@ -703,15 +703,45 @@ def completed_pairs(pair_record):
     return done
 
 
-def row_horizon_outcome(row, forwards, measured_by_row, done, live):
+def stop_reasons(watch_log=WATCH_LOG):
+    """The last recorded stop per row: {launch_row: reason}, from the watch log's own stop lines.
+
+    Every stop already stamps a reason (`instrument-refused`, `unexpected-exit-N`, `ledger-refused`),
+    and the stop line exists so a reader can tell *why* a watcher stood down. The horizon needs it
+    for the same reason the stop line was added: a recorded stand-down with zero forwards is not the
+    same state as a watcher that never launched, and both sit in the zero-forward branch.
+    """
+    stops = {}
+    if not watch_log or not os.path.exists(watch_log):
+        return stops
+    with open(watch_log) as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue        # the watch log is a report input, not the verdict ledger
+            if entry.get("action") == "stop":
+                stops[entry.get("row", UNATTRIBUTED)] = entry.get("reason") or "unspecified"
+    return stops
+
+
+def row_horizon_outcome(row, forwards, measured_by_row, done, live, stops=None):
     """One sentence for one row, from that row's own status.
 
     A recorded verdict is checked FIRST: a complete pair at 16:00 followed by a dead sampler at 23:59 must
     not be relabelled "insufficient observation". Liveness then gates only claims of ABSENCE.
 
     A series nobody can attribute also vetoes the absence claim, and for the same reason liveness does: it
-    is positive evidence that the instrument ran. Withholding the sentence is the honest move — the two
+    is positive evidence the instrument ran. Withholding the sentence is the honest move — the two
     rows may each hold one of the unattributed series, or neither.
+
+    Zero forwards is not one state. A row with candidate windows and no forwards either stood down on a
+    recorded stop (the stop line carries the reason) or never ran at all; filing both under "no
+    schedulable window observed" was the third instance of a producer growing a state the sentence
+    reader filed under the old absence label — and it contradicted its own count on the same line.
     """
     key = row["identity"]
     forwards_here = forwards.get(key, 0)
@@ -732,6 +762,13 @@ def row_horizon_outcome(row, forwards, measured_by_row, done, live):
     if forwards_here:
         return ("%s: %s — yes_windows=%d forwards=%d measured=0"
                 % (label, OUTCOME_INSTRUMENT_UNABLE, row["yes_runs"], forwards_here))
+    if row["yes_runs"] > 0:
+        reason = (stops or {}).get(key)
+        if reason:
+            return ("%s: %s (%s) — yes_windows=%d forwards=0 measured=0: the watcher stood down on a "
+                    "recorded stop" % (label, OUTCOME_INSTRUMENT_UNABLE, reason, row["yes_runs"]))
+        return ("%s: windows-observed-not-launched — yes_windows=%d forwards=0 measured=0 and no stop "
+                "recorded: the watcher did not run" % (label, row["yes_runs"]))
     return "%s: no schedulable window observed (%d candidate window(s) at 0 forwards)" % (label, row["yes_runs"])
 
 
@@ -769,7 +806,9 @@ def horizon_status(path, now=None, end=None, watch_log=WATCH_LOG, attempt_log=AT
     if days_left <= 0:
         forwards, _measured_total, returned, measured_by_row = forward_counts(watch_log, attempt_log)
         done = completed_pairs(pair_record)
-        result["per_row_outcomes"] = [row_horizon_outcome(row, forwards, measured_by_row, done, live)
+        stops = stop_reasons(watch_log)
+        result["per_row_outcomes"] = [row_horizon_outcome(row, forwards, measured_by_row, done, live,
+                                                          stops)
                                       for row in result["rows"]]
         result["per_row"] = ["%s: %s" % (row["label"],
                                          "never reached yes (0 candidate windows)"
