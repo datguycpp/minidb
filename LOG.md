@@ -4931,18 +4931,42 @@ Nothing above the first entry was edited in the move.
     leaves no live record of it -- the record the room reads, not the history it can grep.
   Nothing else restores green: commit 2 completes the conversion, amend-to-closure or revert undoes it,
   and the fail-atomic test is keyed to the token in both directions.
-  **The regression's own failure dispositions (2x2, total -- every reachable state has its stamp):**
-  | predictor (`pre_load5`) | ratios | stamp |
+  **The regression's own failure dispositions (2x2, total -- every reachable state has its stamp;
+  the table is applied PER CHANNEL over the three declared predictors):**
+  | predictor | ratios | stamp |
   |---|---|---|
   | varied | varied | compute `r`; `fire: abs(r) >= r_crit(n)`, stamp `n`, `r`, `r_crit(n)`, fields, timestamp, ledger path, the five ratios and the load range (min/max) |
   | varied | flat | `r: null`, `degenerate: response-flat`, `fire: false` -- the *strongest* no-fire, evidence beyond any r |
-  | flat | varied | `fire: null`, `degenerate: load-flat`, reason `load-range-degenerate` -- not testable, not evidence |
-  | flat | flat | load governs: `fire: null`, `degenerate: load-flat`, reason `load-range-degenerate` |
+  | flat | varied | `fire: null`, `degenerate: load-flat`, reason `baseline-load-range-degenerate` -- not testable, not evidence |
+  | flat | flat | load governs: `fire: null`, `degenerate: load-flat`, reason `baseline-load-range-degenerate` |
+  (Renamed from `load-range-degenerate`: the predictor is one leg's 5-min `baseline_pre_load5`, and a genuine
+  sensitivity difference can drive the ratio through `delta_signed` while baseline load stays flat -- so the
+  null reason must name the CHANNEL it is degenerate in, never carry the unqualified word `load`. Nothing
+  demanded the old string yet; commit 1's pin demands the renamed one.)
+  **Three channels, one primary:** `baseline_pre_load5` is the fire-gating test (two-sided 5%, df = n-2) --
+  the same field the emission five-point guard reads, so both arms gate on the same channel;
+  `delta_signed` and `inter_leg_seconds` are secondaries, same dispositions, own declared 5% each.
+  Familywise bound for the three-test emission structure: <= 14.3% (1 - 0.95^3 = 14.26%; ~13.3% measured
+  at rho = 0.8 dependence). The decline audit counts fires PER CHANNEL: the record carries a **per-channel
+  disposition** (each channel with its `r` or degenerate reason and its `fire`), and the fail-closed
+  atomicity pin covers all three, not just the headline. Ratios are shared across channels, so
+  ratio-flatness is global -- every varied-predictor channel is response-flat at once; the channels differ
+  only in their predictors' variance states.
+  *Pre-registered expectation:* `inter_leg_seconds` is degenerate by construction -- the 30s capture sleeps
+  to a hard deadline (`exit_at + 90`, 5s slices, then read; baseline_attempts.py:578-581), so every
+  completing pair records ~90s plus scheduling jitter and the predictor has no spread. The channel will
+  read degenerate-or-tight-range on nearly every emission: that is the instrument working, not failing.
+  Records carrying `inter_leg_seconds: None` (no `t_end`) are simply not testable.
   Reader rule: **gate on `fire`'s own value, never on `r`'s nullness** -- `r: null` with `fire: false` is
   possible and is the best evidence the instrument can produce; `null` = not testable, `false` = tested, no
   fire. A computed-r false is evidence in proportion to its stamped load range (a 0.05-wide cluster false
   tested almost nothing; false-fire rate is scale-free ~5% either way); a response-flat false is not
-  discounted for lacking an r.
+  discounted for lacking an r. **A `fire: null` (load-flat) pass is provisional -- permanently, until a
+  dated successor:** its flat predictor is a permanent property of its own five pairs (later pairs cannot
+  give those five a spread they never had), later pairs give row-level confidence through the
+  accumulated-ledger regression, and the label is by construction uncountable if it drifted. Subject-side
+  drift evidence lives only in the ledger regression over `delta_signed`/`inter_leg_seconds`, whose fire
+  opens a dated successor.
   **Every other regression failure is fail-closed at emission:** an unexpected exception, unparseable
   inputs, anything that prevents computing the stamp -> the verdict is refused (exit 6, the clean stop),
   never emitted unstamped. **A verdict record exists => its stamp exists, written in the same record**,
