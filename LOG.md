@@ -4934,7 +4934,7 @@ Nothing above the first entry was edited in the move.
   **The regression's own failure dispositions (2x2, total -- every reachable state has its stamp):**
   | predictor (`pre_load5`) | ratios | stamp |
   |---|---|---|
-  | varied | varied | compute `r`; `fire: r >= r_crit(n)`, stamp `n`, `r`, `r_crit(n)`, fields, timestamp, ledger path, the five ratios and the load range (min/max) |
+  | varied | varied | compute `r`; `fire: abs(r) >= r_crit(n)`, stamp `n`, `r`, `r_crit(n)`, fields, timestamp, ledger path, the five ratios and the load range (min/max) |
   | varied | flat | `r: null`, `degenerate: response-flat`, `fire: false` -- the *strongest* no-fire, evidence beyond any r |
   | flat | varied | `fire: null`, `degenerate: load-flat`, reason `load-range-degenerate` -- not testable, not evidence |
   | flat | flat | load governs: `fire: null`, `degenerate: load-flat`, reason `load-range-degenerate` |
