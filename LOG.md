@@ -4915,6 +4915,11 @@ Nothing above the first entry was edited in the move.
     is lost, with the in-thread record as the sentence's last copy.
   - *Post-push* (commit 1 on origin, main red): **revert commit 1** -- creatable at `ahead == 0`, removes
     everything commit 1 carried (sentence, token, pin) and the red with it, in one commit; mechanical, so
-    no restore logic is owed here.
+    no restore logic is owed here. **The revert is file-mechanical but record-silent** -- it removes
+    commit 1's LOG declaration too -- so after the revert is pushed (`ahead == 0`) a **closure commit**
+    appends one LOG line naming the window, that main was red, that it was reverted, and that the sentence
+    survives verbatim in commit 1's pushed history (the pre-push closure carries the words; this one
+    names where they live and why the sitting ended). Without it the one arm that actually reddened main
+    leaves no live record of it -- the record the room reads, not the history it can grep.
   Nothing else restores green: commit 2 completes the conversion, amend-to-closure or revert undoes it,
   and the fail-atomic test is keyed to the token in both directions.
