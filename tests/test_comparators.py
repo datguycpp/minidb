@@ -39,6 +39,17 @@ class ComparatorTest(unittest.TestCase):
             self.assertIsNotNone(entry.get("instrument"), identity)
             self.assertIsNotNone(entry.get("instrument_n"), identity)
 
+    def test_every_pending_gate3_row_carries_the_frozen_pair_rule(self):
+        # A capture arriving before its rule is a red suite, not a judgment call: the pending rows are
+        # the only ones a capture can be launched against, so the rule has to be in the row it spends.
+        markers = ("N=5", "consecutive", "median", "max-min", "1.02", "90s")
+        for identity, entry in COMPARATORS.items():
+            if entry.get("gate") != "gate3" or not entry.get("pending"):
+                continue
+            note = entry.get("note") or ""
+            for marker in markers:
+                self.assertIn(marker, note, "%s: rule text is missing %r" % (identity, marker))
+
     def test_an_unfrozen_identity_is_unknown(self):
         entry, problem = lookup("gate9:abc:1.00")
         self.assertEqual(problem, ("unknown", None))

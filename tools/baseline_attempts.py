@@ -80,26 +80,125 @@ def release_lock(handle):
         os.close(handle)
 BASELINE_DELTA = 1.0         # comparability for sessions judged against a COMPLETED row
 SUBJECT_TOLERANCE = 0.30     # representativeness for the pair's second leg: same load, not merely
-                             # same stretch. +-1.0 would admit a baseline at 0.72 and a subject at 1.70 --
-                             # the cross-load mix atomicity exists to exclude, behind a gate calling
-                             # itself "matched".
+                             # same stretch. +-1.0 would admit a baseline at 0.72 and a subject at
+                             # 1.70 -- the cross-load mix atomicity exists to exclude, behind a gate
+                             # calling itself "matched".
 WINDOW = (1.0, 3.0)
 MAX_ATTEMPTS = 3          # baseline launches, frozen by ruling
-AGGREGATE_RULE = "SINGLE_PASS"  # gate 3 is satisfied by ONE complete, properly-gated passing pair: the
-                                # comparison is baseline-vs-subject under the SAME conditions, so a pass in
-                                # any single mode demonstrates the halving there. Every other completed
-                                # verdict is recorded beside it, never averaged or hidden -- a miss in one
-                                # mode next to a pass in another is mode-dependent performance, a finding.
-                                # Frozen BEFORE any verdict exists: choosing this after two disagreements is
-                                # the post-hoc rule-picking the freeze order forbids.
+AGGREGATE_RULE = "N5_RATIO_MEDIAN_SPREAD"  # gate 3 is satisfied by ONE complete, properly-gated
+                                # sequence of PAIR_SEQUENCE_LENGTH pairs, judged on per-pair ratios
+                                # subject_i/baseline_i: pass iff median(ratios) + (max-min) < 0.5,
+                                # otherwise undecided. Frozen BEFORE any verdict exists -- there is
+                                # none, only two baselines and no frozen-engine pair -- and amended
+                                # from SINGLE_PASS (one pair, ceiling = baseline/2) because a single
+                                # point estimate cannot settle a 2x claim: at N=7 the spread alone is
+                                # the only robustness information a capture carries, and one lucky
+                                # pair would flip the gate. Ratios are per-pair, never pooled leg
+                                # medians: pooling lets a subject captured at the band floor beat a
+                                # baseline captured at the band ceiling and calls load response an
+                                # engine result. median + (max-min) >= max, so a pass implies EVERY
+                                # pair in the sequence cleared 0.5 on its own.
+PAIR_SEQUENCE_LENGTH = 5   # pairs, consecutive. A discard resets the sequence (never skipped):
+                           # skipping lets five pairs accumulate across hours of changing conditions
+                           # and "back to back" becomes negotiable after the numbers exist.
 SUBJECT_MAX_ATTEMPTS = 1  # subject launches, counted separately: a baseline-only outcome must not burn
                           # the budget it earned, and subject retries must not be uncapped
+INTER_LEG_SECONDS = 90    # The subject's load is read no earlier than this after the baseline exits.
+                          # A ~30s CPU-bound capture adds ~1.0 of load, i.e. +0.39 on the 1-min EMA at
+                          # exit and only +0.095 on the 5-min. Reading the subject's pre-load seconds
+                          # after the baseline returns therefore compared the baseline's own ghost
+                          # (~+0.39) against a +-0.30 tolerance: on stable ambient the subject aborted
+                          # by ~0.09 every time, so the only pairs that completed were ones where
+                          # ambient FELL across the baseline leg -- a one-sided selection worth ~0.09
+                          # on a band 0.60 wide, biased pass-ward. 90s leaves ~0.09 of ghost and
+                          # returns ~0.21 of the tolerance to real drift.
+POST_LOAD5_BAR = 1.02     # The 5-min loadavg at a capture's exit, above which the pair is discarded.
+                          # The pre-launch 1-min reading stays the admission field -- it is the only
+                          # one the instrument does not move. The 5-min at exit is moved by ~0.095 at
+                          # the band centre, so this is a genuine tightening to an effective ~0.92 of
+                          # ambient. Discard-only: it removes results, never admits them.
+FROZEN_RUNNER = os.path.join(REPO, "tests", "skeptic", "run_frozen_baseline.py")
+# The baseline leg measures the FROZEN revision's engine, never HEAD. A pair whose ceiling is
+# `baseline/2` compared against a baseline measured on the same tree as its subject can only miss:
+# it asks whether HEAD is twice as fast as HEAD. The harness used to run the capture directly here,
+# which is how the two accepted baselines of 11-25 landed as HEAD-engine numbers under a `d89f689+`
+# identity (LOG: correction, "the baseline leg measures HEAD").
+FROZEN_WORKTREE = os.environ.get("MINIDB_FROZEN_WORKTREE", "/tmp/minidb-d89f689")
 STRATUM_EDGES = (1.0, 1.2, 1.5, 1.8, 2.0)
 
 
-def read_load():
+def read_loads():
+    """(1-min, 5-min, 15-min) loadavg in one read.
+
+    The 1-min is the admission field: it is the only one a 30-second capture cannot move much by the
+    time the next reading is taken. The 5-min carries the exit-side check (its footprint is ~0.095 at
+    the band centre, so a bar of 1.02 there is a genuine tightening), and the 15-min is evidence for a
+    later audit of what the box was doing around the capture. Recorded at both ends because the
+    admission reading certifies the last ~60 seconds of a machine whose 5-min and 15-min may still be
+    a decaying tail of contention.
+    """
     with open("/proc/loadavg") as handle:
-        return float(handle.read().split()[0])
+        parts = handle.read().split()
+    return float(parts[0]), float(parts[1]), float(parts[2])
+
+
+def read_load():
+    return read_loads()[0]
+
+
+def parse_stamp(text):
+    """The frozen runner's provenance lines, as the attempt record carries them.
+
+    Everything here is self-reported by an artifact in /tmp that was pruned and recreated once
+    already, which is why `engine_sha256` rides beside it: the hash is the only field a drifted
+    recreation cannot lie about, because the runner refuses on mismatch before it measures anything.
+    """
+    stamp = {}
+    for name, pattern in (("engine", r"frozen-runner: engine=(\S+)"),
+                          ("engine_sha256", r"frozen-runner: engine_sha256=([0-9a-f]{64})"),
+                          ("engine_pin", r"frozen-runner: engine_pin=expected_sha256=([0-9a-f]{64})"),
+                          ("script", r"frozen-runner: script=(\S+)"),
+                          ("runner", r"frozen-runner: runner=(\S+)"),
+                          ("fixture_pin", r"frozen-runner: fixture_pin=bytes=(\d+ sha256=[0-9a-f]{64})")):
+        match = re.search(pattern, text)
+        if match:
+            stamp[name] = match.group(1)
+    return stamp
+
+
+def load_pairs(path=None):
+    """The durable pair record, parsed. A malformed line is skipped, never invented."""
+    path = PAIR_RECORD if path is None else path
+    entries = []
+    if os.path.exists(path):
+        with open(path) as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    entries.append(json.loads(line))
+                except ValueError:
+                    continue
+    return entries
+
+
+def pair_sequence(records, length=PAIR_SEQUENCE_LENGTH):
+    """The trailing run of admissible pairs, newest last. A discard resets it — never skips.
+
+    A simulated pair is never admissible: its subject gate compares the captured load against itself,
+    so it passes unconditionally and measures nothing. Skipping either kind would let five pairs
+    accumulate across hours of changing conditions and make "consecutive" negotiable after the numbers
+    exist — the post-hoc choice the freeze order forbids.
+    """
+    run = []
+    for entry in records:
+        if entry.get("simulated") or entry.get("pair_status") != "complete" \
+                or entry.get("pair_verdict") not in ("pass", "miss"):
+            run = []
+            continue
+        run.append(entry)
+    return run[-length:]
 
 
 def row_gate(spec):
@@ -206,23 +305,43 @@ def write_sidecar(spec, base, gate="gate3"):
     return path
 
 
-def run_attempt(number, comparator, sidecar=None):
+def run_attempt(number, comparator, sidecar=None, leg="baseline"):
+    """One capture. The baseline leg runs on the FROZEN engine; the subject leg on HEAD.
+
+    Exit 6 is the instrument's "this row cannot be run", and the frozen runner's refusals use it too:
+    a drifted worktree revision, an engine hash that is not the revision's, an unreadable engine. All
+    deterministic, none of them a window -- see the caller's handling.
+    """
     started = time.time()
     # --series LOOP: the gate-3 baseline is the LOOP median at N=7. Without it the capture also runs
     # BLOCK, whose 100k-row fixture is a gate-1 input and costs minutes for a number gate 3 never reads.
-    argv = [sys.executable, CAPTURE, "--comparator", comparator, "--series", "LOOP"]
+    if leg == "baseline":
+        argv = [sys.executable, FROZEN_RUNNER, "--worktree", FROZEN_WORKTREE,
+                "--script", CAPTURE, "--comparator", comparator, "--series", "LOOP"]
+    else:
+        argv = [sys.executable, CAPTURE, "--comparator", comparator, "--series", "LOOP"]
     if sidecar:
         argv += ["--measured-row", sidecar]
     result = subprocess.run(argv, cwd=REPO,
                             capture_output=True, text=True)
     text = result.stdout + result.stderr
     record = {"attempt": number, "instrument": INSTRUMENT, "instrument_n": 7,
-              "instrument_D_seconds": INSTRUMENT_D,
+              "instrument_D_seconds": INSTRUMENT_D, "leg": leg,
               "revision": revision(), "comparator": comparator, "exit": result.returncode,
+              "t_start": started, "t_end": time.time(),
               "seconds": round(time.time() - started, 1), "values": parse_capture(text)}
+    if leg == "baseline":
+        # The runner's stamp rides on the record, not only in the captured text: "the baseline" is a
+        # hybrid (frozen engine, later harness, pinned fixture) and a hybrid that is not frozen in the
+        # record changes meaning between captures without anything printing a difference.
+        record.update(parse_stamp(text))
     refusal = re.search(r"baseline: (.+)", text)
     if refusal:
         record["refusal"] = refusal.group(1).strip()
+    if leg == "baseline" and result.returncode == 6:
+        record["refusal"] = next((line.strip() for line in text.splitlines()
+                                  if "frozen-runner:" in line and "DRIFT" in line.upper()), "") or \
+            record.get("refusal", "")
     return record, text
 
 
@@ -312,17 +431,28 @@ def main(argv=None):
               "instrument_D_seconds": INSTRUMENT_D,
                       "revision": revision(), "exit": code, "seconds": 0.0, "simulated": True,
                       "values": {}, "refusal": "SIMULATED refusal" if code else ""}
+            loads_before = loads_after = (base, base, base)
         else:
+            # Both ends of the ambient, not just the admission end: the capture is itself ~+1.0 of
+            # load for ~30s, and the 5-min at exit is what the discard rule reads (the 1-min at exit
+            # would have discarded the ideal capture -- see @qa's self-correction in LOG).
+            loads_before = read_loads()
             record, text = run_attempt(number, comparator,
                                        sidecar if row_state == "pending" else None)
+            loads_after = read_loads()
 
         if record["exit"] == 6:
             print("attempt %d: INSTRUMENT REFUSED (exit 6) — the capture cannot run this row at all. This is "
                   "a defect, not a window: retrying cannot change it, so the run stops and no attempt is "
-                  "consumed." % number)
+                  "consumed. %s" % (number, record.get("refusal") or ""))
             release_lock(lock)
             return 6
         record["pre_load"] = round(load, 2)
+        record["pre_load5"] = round(loads_before[1], 2)
+        record["pre_load15"] = round(loads_before[2], 2)
+        record["post_load"] = round(loads_after[0], 2)
+        record["post_load5"] = round(loads_after[1], 2)
+        record["post_load15"] = round(loads_after[2], 2)
         record["mode_state_at_start"] = state["state"]
         record["mode_state_at_launch"] = launch_state["state"]
         record["mode_share_at_start"] = round(state["share"], 4)
@@ -348,19 +478,39 @@ def main(argv=None):
     # makes a "complete" pair whose halves were launched under different rules.
     if baseline is not None and subject_comparator:
         captured = (baseline.get("values") or {}).get("reading", base) or base
+        # Wait out the baseline's own footprint before reading the subject's ambient. At zero gap the
+        # reading carried ~+0.39 of the dead capture on the 1-min EMA -- larger than the drift the
+        # tolerance exists for -- so on stable ambient the subject aborted every time, and the pairs
+        # that did complete were the ones where ambient FELL across the baseline leg. That is a
+        # one-sided selection biased pass-ward on a band 0.60 wide, not a corner case.
+        inter_leg = None
+        exit_at = baseline.get("t_end")
+        if simulate is None and exit_at:
+            # An exit time is required to know how much ghost is left; a record that cannot supply one
+            # (a simulated or hand-built attempt) is not a basis for sleeping, and recording None is
+            # more honest than inventing a gap of zero.
+            deadline = exit_at + INTER_LEG_SECONDS
+            while time.time() < deadline:
+                time.sleep(min(5.0, max(0.0, deadline - time.time())))
+            inter_leg = round(time.time() - exit_at, 1)
         gate = mode_state(captured, tolerance)
-        load = captured if simulate is not None else read_load()
-        gap = abs(load - captured)
+        loads_subject = (captured, captured, captured) if simulate is not None else read_loads()
+        load = loads_subject[0]
+        delta_signed = round(load - captured, 2)
+        gap = abs(delta_signed)
         pointwise = gap <= SUBJECT_TOLERANCE
-        print("subject row gate: captured_pre=%.2f reading=%.2f gap=%.2f tolerance=%.2f"
-              % (captured, load, gap, SUBJECT_TOLERANCE))
+        print("subject row gate: captured_pre=%.2f reading=%.2f gap=%.2f delta=%+.2f tolerance=%.2f "
+              "inter_leg=%s" % (captured, load, gap, delta_signed, SUBJECT_TOLERANCE,
+                                "unknown" if inter_leg is None else "%.0fs" % inter_leg))
         print("subject leg: mode=%s pointwise=%s pre_load=%.2f" % (gate["state"], "in" if pointwise else "out", load))
         if gate["state"] != "yes" or not pointwise:
             print("subject leg: ABORTED — not launched; the baseline stands (a baseline-only half-pair, "
                   "not a failed attempt). The subject follows in the next matched stretch with the gap "
                   "printed.")
             subject = {"status": "aborted", "mode": gate["state"], "pre_load": round(load, 2),
+                       "pre_load5": round(loads_subject[1], 2), "pre_load15": round(loads_subject[2], 2),
                        "captured_pre": round(captured, 2), "gap": round(gap, 2),
+                       "delta_signed": delta_signed, "inter_leg_seconds": inter_leg,
                        "pointwise_in_gate": pointwise}
         else:
             for attempt in range(1, SUBJECT_MAX_ATTEMPTS + 1):
@@ -373,47 +523,102 @@ def main(argv=None):
                     # refuses the unknown identity with exit 6 and the pair can never complete, which is
                     # how the first accepted baseline (LOOP 2375.1 at 0.62) landed as baseline-only.
                     subject_sidecar = write_sidecar(subject_comparator, captured)
-                    record, text = run_attempt("subject", subject_comparator, subject_sidecar)
+                    record, text = run_attempt("subject", subject_comparator, subject_sidecar,
+                                               leg="subject")
+                subject_loads_after = read_loads() if simulate is None else (captured, captured, captured)
                 subject = {"status": "complete" if record["exit"] == 0 else "refused",
                            "attempts": attempt, "mode": gate["state"],
                            "pre_load": round(load, 2), "captured_pre": round(captured, 2),
-                           "gap": round(gap, 2), "pointwise_in_gate": True,
+                           "pre_load5": round(loads_subject[1], 2),
+                           "pre_load15": round(loads_subject[2], 2),
+                           "post_load": round(subject_loads_after[0], 2),
+                           "post_load5": round(subject_loads_after[1], 2),
+                           "post_load15": round(subject_loads_after[2], 2),
+                           "gap": round(gap, 2), "delta_signed": delta_signed,
+                           "inter_leg_seconds": inter_leg, "pointwise_in_gate": True,
                            "exit": record["exit"], "values": record["values"]}
                 print("subject leg (attempt %d/%d): %s — %s"
                       % (attempt, SUBJECT_MAX_ATTEMPTS,
                          "ACCEPTED" if record["exit"] == 0 else "REFUSED", record["values"]))
                 if record["exit"] == 0:
                     break
+    # Discard, on the 5-min at exit: the capture is ~+1.0 of load for ~30s, which the 1-min EMA has
+    # mostly absorbed by the time the exit reading is taken (+0.39) but the 5-min has not (+0.095). A
+    # bar on the exit 1-min would discard the ideal capture at the band centre -- and would discard the
+    # slower (frozen) half preferentially, re-centring the usable band away from the row's own target.
+    # A discard removes a result; it never admits one.
+    discarded = None
+    if baseline is not None and baseline.get("post_load5") is not None \
+            and baseline["post_load5"] > POST_LOAD5_BAR:
+        discarded = "baseline post_load5=%.2f > %.2f" % (baseline["post_load5"], POST_LOAD5_BAR)
+    if discarded is None and subject and subject.get("post_load5") is not None \
+            and subject["post_load5"] > POST_LOAD5_BAR:
+        discarded = "subject post_load5=%.2f > %.2f" % (subject["post_load5"], POST_LOAD5_BAR)
     pair_status = ("none" if baseline is None else
+                   "discarded" if discarded else
                    "complete" if subject and subject.get("status") == "complete" else "baseline-only")
     captured_pre = None
     if baseline is not None:
         captured_pre = ((baseline.get("values") or {}).get("reading")
                         or (baseline.get("pre_load")))
     verdict = {"mode_label": row_label, "aggregate_rule": AGGREGATE_RULE, "status": "undecided"}
+    ratio = None
+    pair_verdict = None
     if baseline is not None:
         base_loop = (baseline.get("values") or {}).get("loop")
         subject_loop = ((subject or {}).get("values") or {}).get("loop")
         if base_loop and subject_loop:
             ceiling = base_loop / 2.0
+            ratio = round(subject_loop / base_loop, 4)
             # The spread is the only robustness information an N=7 gate capture can carry: no interval
             # without a method frozen for it, and a median pass at 2% spread is a different finding from
             # one at 30%. Echoed at birth so the first conditional verdict arrives with its uncertainty.
             verdict.update({"ceiling_ms": round(ceiling, 1), "subject_ms": round(subject_loop, 1),
+                            "baseline_ms": round(base_loop, 1),
                             "baseline_spread_pct": (baseline.get("values") or {}).get("loop_spread"),
-                            "subject_spread_pct": ((subject or {}).get("values") or {}).get("loop_spread"),
-                            "status": "pass" if subject_loop <= ceiling else "miss"})
+                            "subject_spread_pct": ((subject or {}).get("values") or {}).get("loop_spread")})
+            # A single pair is EVIDENCE, not the gate: the gate needs PAIR_SEQUENCE_LENGTH consecutive
+            # admissible ratios (see AGGREGATE_RULE). This label is what the pair itself shows.
+            pair_verdict = "pass" if subject_loop <= ceiling else "miss"
         else:
             verdict["status"] = "undecided"
-    print("verdict  mode=%s aggregate=%s status=%s  %s"
-          % (verdict["mode_label"], AGGREGATE_RULE, verdict["status"],
-             "" if verdict["status"] == "undecided" else
-             "ceiling=%.1f subject=%.1f spreads=%s%%/%s%%"
-             % (verdict["ceiling_ms"], verdict["subject_ms"], verdict["baseline_spread_pct"],
-                verdict["subject_spread_pct"])))
-    print("verdict label for citation: 'gate 3 %s, CONDITIONAL on the %s mode' — not comparable to the "
-          "retired 1934.4 or to another mode's verdict without its label."
-          % (verdict["status"], verdict["mode_label"]))
+
+    # The gate call is made on the SEQUENCE, not on this pair. Written on every invocation so the
+    # newest record always states how far the run has got, and so a reader never has to reconstruct it.
+    gate_entry = {"simulated": simulate is not None, "pair_status": pair_status,
+                  "pair_verdict": pair_verdict, "ratio": ratio}
+    sequence = pair_sequence(load_pairs(PAIR_RECORD) + [gate_entry])
+    verdict["sequence_length"] = len(sequence)
+    verdict["sequence_ratios"] = [entry["ratio"] for entry in sequence]
+    if pair_verdict is not None and not gate_entry["simulated"] and len(sequence) >= PAIR_SEQUENCE_LENGTH:
+        ratios = sorted(entry["ratio"] for entry in sequence)
+        median = ratios[len(ratios) // 2]
+        spread = max(ratios) - min(ratios)
+        verdict.update({"sequence_median": round(median, 4), "sequence_spread": round(spread, 4)})
+        # Literal reading of the pre-registered rule: pass iff median + spread < 0.5, otherwise
+        # undecided. It is deliberately NOT a miss -- a completed sequence that fails the bar leaves
+        # the row open with its spread printed, rather than calling a number measured under drift.
+        verdict["status"] = "pass" if median + spread < 0.5 else "undecided"
+    if gate_entry["simulated"]:
+        verdict["simulated"] = True
+    detail = ""
+    if ratio is not None:
+        detail = (" pair_ratio=%.4f pair_verdict=%s baseline=%.1f subject=%.1f spreads=%s%%/%s%%"
+                  % (ratio, pair_verdict, verdict.get("baseline_ms"), verdict.get("subject_ms"),
+                     verdict.get("baseline_spread_pct"), verdict.get("subject_spread_pct")))
+    print("verdict  mode=%s aggregate=%s status=%s%s sequence=%d/%d"
+          % (verdict["mode_label"], AGGREGATE_RULE, verdict["status"], detail,
+             len(sequence), PAIR_SEQUENCE_LENGTH))
+    if verdict["status"] == "undecided":
+        print("verdict label for citation: 'gate 3 undecided, CONDITIONAL on the %s mode' — not "
+              "comparable to the retired 1934.4 or to another mode's verdict without its label."
+              % verdict["mode_label"])
+    else:
+        print("verdict label for citation: 'gate 3 %s, CONDITIONAL on the %s mode' — not comparable to "
+              "the retired 1934.4 or to another mode's verdict without its label; sequence=%d ratios, "
+              "median %.4f + spread %.4f."
+              % (verdict["status"], verdict["mode_label"], len(sequence),
+                 verdict.get("sequence_median", 0.0), verdict.get("sequence_spread", 0.0)))
 
     # Durable pair record, keyed by the LAUNCH identity. Identity-follows-capture means the verdict's own
     # identity is the captured one (0.41 here, not 0.38), so a stop gate keyed on the verdict identity would
@@ -425,10 +630,37 @@ def main(argv=None):
                 "t": time.time(), "rev": revision(), "launch_row": comparator,
                 "live_identity": ("gate3:d89f689+:%.2f" % captured_pre) if captured_pre else None,
                 "mode_label": verdict["mode_label"], "verdict": verdict.get("status"),
-                "pair_status": pair_status, "ceiling_ms": verdict.get("ceiling_ms"),
+                "pair_status": pair_status, "pair_verdict": pair_verdict, "ratio": ratio,
+                "ceiling_ms": verdict.get("ceiling_ms"),
+                "baseline_ms": verdict.get("baseline_ms"),
                 "subject_ms": verdict.get("subject_ms"),
                 "baseline_spread_pct": verdict.get("baseline_spread_pct"),
-                "subject_spread_pct": verdict.get("subject_spread_pct")}) + "\n")
+                "subject_spread_pct": verdict.get("subject_spread_pct"),
+                "sequence_length": verdict.get("sequence_length"),
+                "sequence_median": verdict.get("sequence_median"),
+                "sequence_spread": verdict.get("sequence_spread"),
+                "simulated": simulate is not None,
+                "discarded_reason": discarded,
+                "inter_leg_seconds": (subject or {}).get("inter_leg_seconds"),
+                "delta_signed": (subject or {}).get("delta_signed"),
+                "baseline_pre_load": (baseline or {}).get("pre_load"),
+                "baseline_post_load": (baseline or {}).get("post_load"),
+                "baseline_pre_load5": (baseline or {}).get("pre_load5"),
+                "baseline_post_load5": (baseline or {}).get("post_load5"),
+                "baseline_pre_load15": (baseline or {}).get("pre_load15"),
+                "baseline_post_load15": (baseline or {}).get("post_load15"),
+                "subject_pre_load": (subject or {}).get("pre_load"),
+                "subject_post_load": (subject or {}).get("post_load"),
+                "subject_pre_load5": (subject or {}).get("pre_load5"),
+                "subject_post_load5": (subject or {}).get("post_load5"),
+                "engine_sha256": (baseline or {}).get("engine_sha256"),
+                "engine": (baseline or {}).get("engine"),
+                "script": (baseline or {}).get("script"),
+                "runner": (baseline or {}).get("runner"),
+                "fixture_pin": (baseline or {}).get("fixture_pin"),
+                # Which ledger this line landed in: MINIDB_PAIR_RECORD can redirect it, and two
+                # ledgers under one pre-registration is a split record unless each line says where it is.
+                "pair_record": PAIR_RECORD}) + "\n")
     except OSError as error:
         print("pair record: NOT WRITTEN (%s) — a verdict that cannot be recorded must not be silent" % error)
 

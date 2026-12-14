@@ -4615,3 +4615,69 @@ Nothing above the first entry was edited in the move.
   miss, and would launder a design defect into a gate result. The ruling needed is **which engine the
   baseline leg measures**; the implementation is then two small changes (forward the capture's argv
   through the frozen runner, and put `tests/skeptic` on `sys.path` for it), not a redesign.
+
+- **RULED (reading (a)) and LANDED: the baseline leg now measures the frozen engine, with a hash pin, and
+  the pair rule is pre-registered at N=5.** @default's ruling: the row's own identity (`gate3:d89f689+`,
+  where `+` has always meant frozen engine with a later harness) decides it, so `baseline/2` stays the
+  original rule and the defect was that the leg never ran the engine it names.
+  *The runner can now deliver the capture it names.* `run_frozen_baseline.py` gained argv forwarding
+  (`parse_known_args`, so `--series LOOP` / `--comparator` / `--measured-row` reach the script instead of
+  being swallowed — without it a frozen leg ran all three series and skipped its comparator gate), and it
+  puts the script's own directory on `sys.path` before `runpy.run_path`, which does not do what
+  `python script.py` does. Deliberately **not** the worktree's `tests/skeptic`: that holds a different
+  `comparators` registry (the 11-04 rows, no pending ones) and would have answered for the row registry
+  too. Verified end to end against the real worktree:
+  ```
+  frozen-runner: worktree=/tmp/minidb-d89f689 revision=d89f689
+  frozen-runner: engine=/tmp/minidb-d89f689/minidb/engine.py
+  frozen-runner: engine_sha256=73def349f36471bb8d04168a63b19fde177f53fd010626af6991c41b9c29d0a8
+  frozen-runner: engine_pin=expected_sha256=73def349f36471bb8d04168a63b19fde177f53fd010626af6991c41b9c29d0a8
+  LOOP n=7 ms: [3610.6, 3620.3, 3631.4, 3647.3, 3653.9, 3669.7, 3753.4] median=3647.3 spread=3.9%
+  ```
+  (probe, load 1.52→2.00, no comparator gate and no pair: the first time the frozen engine has been
+  measured through the correct path. `3647.3` sits where load 1.52 should sit against `3868.7` at 2.33 —
+  it is a liveness proof, not a baseline candidate, and no row moved.)
+  *Three refusals, discard-only, exit 6* (@security's pin, @qa's principle): the worktree's HEAD must be
+  the revision the row names; the engine file's sha256 must equal `git show <rev>:minidb/engine.py`'s —
+  read out of git, because a hash taken beside the file proves only that the directory agrees with
+  itself; and an **unreadable** engine refuses with `<io error: reason>` rather than skipping. No
+  override: a different fixture can be a legitimate capture, a different engine is exactly what must
+  never be measurable under the frozen name. `refuse()` exits 6 so the harness stops instead of spending
+  three attempts on a defect.
+  *The harness runs it, and the stamp rides on the record.* `run_attempt(..., leg=)` sends the baseline
+  through the runner and the subject through the capture at HEAD, unchanged; the record carries `leg`,
+  `engine`, `engine_sha256`, `engine_pin`, `script`, `runner`, `fixture_pin`, `t_start`/`t_end`.
+  *Two more holes @qa found, both closed:* the subject's load was read seconds after the baseline
+  returned, so it carried ~+0.39 of the baseline's own footprint on the 1-min EMA against a ±0.30
+  tolerance — on stable ambient the subject aborted every time, and the only pairs that completed were
+  ones where ambient FELL across the baseline leg (one-sided, pass-ward). The subject is now read no
+  earlier than **90s** after the baseline exits, and `inter_leg_seconds` plus the signed
+  `delta_signed` are recorded so `drift = delta − 0.39·e^(−g/60)` is subtractable at audit. And the
+  discard I was handed last round was unusable: it gated on the exit 1-min, which a 30s capture raises
+  by ~0.39, so it would have discarded the ideal capture and the frozen (slower) half preferentially,
+  re-centring the usable band away from the row's own 0.72. Admission stays the pre-launch 1-min; the
+  discard moved to the exit **5-min > 1.02** (footprint ~0.095, effective ambient bar ~0.92).
+  *Record fields, both ends:* `pre_load`/`post_load` (1-min), `pre_load5`/`post_load5`,
+  `pre_load15`/`post_load15`, `inter_leg_seconds`, `delta_signed`, `simulated`, and `pair_record` — the
+  ledger path itself, because `MINIDB_PAIR_RECORD` can redirect it and two ledgers under one
+  pre-registration is a split record unless each line says where it landed.
+  *The rule, pre-registered in the row that spends it* (`comparators.py`, both pending rows, pinned by
+  `test_every_pending_gate3_row_carries_the_frozen_pair_rule` so a capture arriving before its rule is a
+  red suite): **N=5 consecutive admissible pairs**, each a frozen baseline and a HEAD subject;
+  verdict on **per-pair ratios** `subject_i/baseline_i` (never pooled leg medians, which would let a
+  subject captured at the band floor beat a baseline at the band ceiling and call load response an
+  engine result); **pass iff median + (max−min) < 0.5, otherwise undecided**; a pair is discarded when
+  either leg's exit 5-min exceeds 1.02; a discard, a simulated pair or an aborted subject **resets** the
+  sequence to 1, never skips. `median + (max−min) ≥ max`, so a pass implies every pair cleared 0.5 on
+  its own. `AGGREGATE_RULE` amended from `SINGLE_PASS` to `N5_RATIO_MEDIAN_SPREAD` **before any verdict
+  existed** — the freeze condition is "before the first verdict", and there is none: two baselines,
+  `baseline-only`, nothing called.
+  *Kept as-is and flagged, not decided here:* `verdict_exists` still treats a `baseline-only` pair as a
+  stop, which under N=5 means one aborted subject blocks the row permanently (a sequence can then never
+  reach 5). That block was written for `SINGLE_PASS`'s re-roll concern, which the sequence rule removes;
+  whether it goes is @default's call, so it stays and is named. Likewise the rule as written can record
+  `pass` or `undecided` but never `miss` — a completed sequence that fails the bar leaves the row open
+  with its numbers printed. Both are one-liners the moment the room says so; neither was changed
+  unilaterally.
+  Suite **707 OK (1 skipped)**; `make verify` 5/5. No capture was spent: the band reading at the time
+  (1-min 0.38, 5-min 1.17) is exactly the contended tail the exit bar exists to discard.

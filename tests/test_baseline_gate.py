@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -72,10 +73,13 @@ class TrailingStateTest(unittest.TestCase):
         self.assertLess(entry["target_load"] - entry["launch_tolerance"], 0.42)   # reaches below 0.72's floor
 
     def test_the_aggregate_rule_is_frozen_before_any_verdict_exists(self):
-        # Two modes will produce two conditional verdicts. "One passing pair satisfies gate 3" was chosen
-        # with zero verdicts in existence; choosing after two disagreements is the post-hoc rule-picking
-        # the freeze order forbids.
-        self.assertEqual(baseline_attempts.AGGREGATE_RULE, "SINGLE_PASS")
+        # Amended from SINGLE_PASS before any verdict existed -- the two 11-25 baselines left
+        # pair_status=baseline-only, so the freeze condition ("before the first verdict") still held
+        # when the amendment landed. Two modes still produce two conditional verdicts; what changed is
+        # that one pair is now evidence rather than a call, because a single point estimate cannot
+        # settle a 2x claim at N=7.
+        self.assertEqual(baseline_attempts.AGGREGATE_RULE, "N5_RATIO_MEDIAN_SPREAD")
+        self.assertEqual(baseline_attempts.PAIR_SEQUENCE_LENGTH, 5)
 
     def test_a_verdict_is_labelled_by_the_mode_that_spent_it(self):
         path = self.log([(self.now - 300 + i * 5, 0.35) for i in range(60)])
@@ -101,9 +105,10 @@ class TrailingStateTest(unittest.TestCase):
         # artifact can hold: a pass at 2% and a pass at 30% are different findings.
         path = self.log([(self.now - 300 + i * 5, 0.35) for i in range(60)])
         original = (baseline_attempts.AMBIENT, baseline_attempts.LOG, baseline_attempts.read_load,
-                    baseline_attempts.run_attempt)
+                    baseline_attempts.read_loads, baseline_attempts.run_attempt)
         baseline_attempts.AMBIENT, baseline_attempts.LOG = path, os.devnull
         baseline_attempts.read_load = lambda: 0.38
+        baseline_attempts.read_loads = lambda: (0.38, 0.38, 0.38)   # no real /proc read in a test
         calls = {"n": 0}
 
         def fake(number, spec, *extra, **kwargs):
@@ -121,12 +126,16 @@ class TrailingStateTest(unittest.TestCase):
                                                "--subject-comparator", "gate3:d89f689+:0.38"])
         finally:
             (baseline_attempts.AMBIENT, baseline_attempts.LOG, baseline_attempts.read_load,
-             baseline_attempts.run_attempt) = original
+             baseline_attempts.read_loads, baseline_attempts.run_attempt) = original
         output = buffer.getvalue()
         self.assertEqual(code, 0)
-        self.assertIn("status=miss", output)              # 900 > 1030/2
-        self.assertIn("ceiling=515.0", output)
+        # Amended with the rule: one pair is evidence, not the gate. 900 vs 1030 is a pair miss at
+        # ratio 0.8738; the gate stays undecided until five consecutive admissible pairs exist.
+        self.assertIn("pair_verdict=miss", output)
+        self.assertIn("pair_ratio=0.8738", output)
+        self.assertIn("sequence=1/5", output)
         self.assertIn("spreads=5.8%/3.1%", output)
+        self.assertNotIn("gate 3 miss", output)
 
     def test_a_stale_log_is_stale(self):
         path = self.log([(self.now - 10 ** 5, 0.55)])
@@ -249,6 +258,125 @@ class AttemptRecordAttributionTest(unittest.TestCase):
         self.assertEqual(total, 1)
         self.assertEqual(by_row, {"gate3:d89f689+:0.38": 1})
         self.assertNotIn(ambient_map.UNATTRIBUTED, by_row)
+
+
+class PairSequenceTest(unittest.TestCase):
+    """N=5 consecutive admissible ratios, with a discard RESETTING the sequence rather than being
+    skipped. Skipping would let five pairs accumulate across hours of changing conditions and make
+    "consecutive" negotiable after the numbers exist."""
+
+    def pair(self, **overrides):
+        entry = {"pair_status": "complete", "pair_verdict": "pass", "ratio": 0.4, "simulated": False}
+        entry.update(overrides)
+        return entry
+
+    def test_five_consecutive_admissible_pairs_accumulate(self):
+        self.assertEqual(len(baseline_attempts.pair_sequence([self.pair() for _ in range(5)])), 5)
+
+    def test_only_the_trailing_five_are_kept(self):
+        self.assertEqual(len(baseline_attempts.pair_sequence([self.pair() for _ in range(9)])), 5)
+
+    def test_a_discard_resets_the_sequence(self):
+        records = [self.pair() for _ in range(4)] + [{"pair_status": "discarded"}] + [self.pair()]
+        self.assertEqual(len(baseline_attempts.pair_sequence(records)), 1)
+
+    def test_a_baseline_only_pair_resets_the_sequence(self):
+        records = [self.pair(), {"pair_status": "baseline-only"}, self.pair()]
+        self.assertEqual(len(baseline_attempts.pair_sequence(records)), 1)
+
+    def test_a_simulated_pair_is_never_admissible(self):
+        # Its subject gate compares the captured load against itself, so it passes unconditionally.
+        records = [self.pair() for _ in range(4)] + [self.pair(simulated=True)]
+        self.assertEqual(len(baseline_attempts.pair_sequence(records)), 0)
+
+
+class FrozenRunTest(unittest.TestCase):
+    """The baseline leg must run the frozen engine, and the stamp it produces must reach the record."""
+
+    DIGEST = "a" * 64
+
+    def stub_runner(self, directory):
+        path = os.path.join(directory, "stub_runner.py")
+        with open(path, "w") as handle:
+            handle.write(
+                "import sys\n"
+                "print('frozen-runner: engine=/frozen/minidb/engine.py')\n"
+                "print('frozen-runner: engine_sha256=%s')\n" % self.DIGEST)
+            handle.write(
+                "print('frozen-runner: script=deadbeef')\n"
+                "print('frozen-runner: runner=cafe1234')\n"
+                "print('frozen-runner: fixture_pin=bytes=12288 sha256=%s')\n" % self.DIGEST)
+            handle.write(
+                "print('argv=' + ' '.join(sys.argv[1:]))\n"
+                "print('LOOP n=7 ms: [2.0, 2.1] median=2.1 min=2.0 max=2.1 spread=4.8%')\n")
+        return path
+
+    def test_the_baseline_leg_runs_through_the_frozen_runner(self):
+        directory = tempfile.mkdtemp()
+        original = (baseline_attempts.FROZEN_RUNNER, baseline_attempts.FROZEN_WORKTREE)
+        baseline_attempts.FROZEN_RUNNER = self.stub_runner(directory)
+        baseline_attempts.FROZEN_WORKTREE = "/frozen"
+        try:
+            record, text = baseline_attempts.run_attempt(1, "gate3:d89f689+:0.38")
+        finally:
+            baseline_attempts.FROZEN_RUNNER, baseline_attempts.FROZEN_WORKTREE = original
+        self.assertEqual(record["leg"], "baseline")
+        self.assertEqual(record["engine"], "/frozen/minidb/engine.py")
+        self.assertEqual(record["engine_sha256"], self.DIGEST)
+        self.assertEqual(record["fixture_pin"], "12288 sha256=" + self.DIGEST)
+        # The capture's own argv has to reach it through the runner, or the frozen leg runs all three
+        # series and skips its comparator gate.
+        self.assertIn("--worktree /frozen", text)
+        self.assertIn("--series LOOP", text)
+        self.assertIn("--comparator gate3:d89f689+:0.38", text)
+
+    def test_the_subject_leg_stays_on_head(self):
+        directory = tempfile.mkdtemp()
+        stub = os.path.join(directory, "stub_capture.py")
+        with open(stub, "w") as handle:
+            handle.write("import sys\nprint('argv=' + ' '.join(sys.argv[1:]))\n")
+        original = (baseline_attempts.CAPTURE, baseline_attempts.FROZEN_RUNNER)
+        baseline_attempts.CAPTURE = stub
+        baseline_attempts.FROZEN_RUNNER = "/nonexistent/runner.py"
+        try:
+            record, text = baseline_attempts.run_attempt("subject", "gate3:d89f689+:0.38", leg="subject")
+        finally:
+            baseline_attempts.CAPTURE, baseline_attempts.FROZEN_RUNNER = original
+        self.assertEqual(record["leg"], "subject")
+        self.assertNotIn("engine_sha256", record)
+        self.assertNotIn("--worktree", text)
+
+
+class FrozenEnginePinTest(unittest.TestCase):
+    """Refusals are discard-only, so they can land before any capture: they admit nothing."""
+
+    def require(self):
+        sys.path.insert(0, os.path.join(ROOT, "tests", "skeptic"))
+        import run_frozen_baseline
+        return run_frozen_baseline
+
+    def test_a_matching_engine_returns_its_hash(self):
+        directory = tempfile.mkdtemp()
+        path = os.path.join(directory, "engine.py")
+        with open(path, "wb") as handle:
+            handle.write(b"print('engine')\n")
+        expected = hashlib.sha256(b"print('engine')\n").hexdigest()
+        self.assertEqual(self.require().verify_engine(path, expected), expected)
+
+    def test_a_drifted_engine_refuses_and_prints_both_hashes(self):
+        directory = tempfile.mkdtemp()
+        path = os.path.join(directory, "engine.py")
+        with open(path, "wb") as handle:
+            handle.write(b"print('not the frozen engine')\n")
+        expected = "b" * 64
+        with self.assertRaises(SystemExit) as caught:
+            self.require().verify_engine(path, expected)
+        self.assertEqual(caught.exception.code, 6)
+
+    def test_an_unreadable_engine_refuses_instead_of_skipping(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.require().verify_engine(os.path.join(tempfile.mkdtemp(), "absent.py"), "c" * 64)
+        self.assertEqual(caught.exception.code, 6)   # unverifiable never passes
 
 
 if __name__ == "__main__":

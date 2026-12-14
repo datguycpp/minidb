@@ -74,7 +74,10 @@ COMPARATORS = {
         "note": ("PRE-REGISTERED NIGHT MODE, pending recurrence: target 0.38 is the median of 11-23's "
                  "18:00-21:00 (n=2,879, p25 0.30, p75 0.51), frozen before any second evening is seen. "
                  "Band [0.08, 0.68] reaches below the 0.72 row's floor by construction. One observation "
-                 "exists; a second evening decides whether this row goes live."),
+                 "exists; a second evening decides whether this row goes live. The pair rule is the "
+                 "0.72 row's, verbatim: N=5 consecutive pairs, per-pair ratios, median+(max-min) < 0.5, "
+                 "discard at exit 5-min > 1.02, subject read >=90s after the baseline exits, reset on "
+                 "discard/simulated. No parameter above moved."),
     },
     "gate3:d89f689+:0.72": {
         "gate": "gate3",
@@ -93,7 +96,17 @@ COMPARATORS = {
                  "(0.42-1.02, 47.9% of samples); the capture runs on baseline_g6_quiet (D~30s) and its "
                  "captured_pre_load becomes both the live identity's load and the window's centre "
                  "(window = [max(0, captured - 1.0), captured + 1.0]). No ceiling exists until then, "
-                 "and a capture that misses the target by more than the tolerance gains no ceiling."),
+                 "and a capture that misses the target by more than the tolerance gains no ceiling. "
+                 "RULE FROZEN BEFORE ANY CAPTURE (aggregate=N5_RATIO_MEDIAN_SPREAD): the gate is judged "
+                 "on N=5 consecutive admissible pairs, each pair a frozen-engine baseline and a HEAD "
+                 "subject under the gates above; verdict on per-pair ratios subject_i/baseline_i, pass "
+                 "iff median + (max-min) < 0.5, otherwise undecided (never miss); a pair is discarded "
+                 "when either leg's exit 5-min loadavg exceeds 1.02, while admission stays the "
+                 "pre-launch 1-min -- the only reading a 30s capture cannot move; the subject leg is "
+                 "read no earlier than 90s after the baseline exits so the baseline's own footprint is "
+                 "not inside the tolerance it is judged against, and inter_leg_seconds plus the signed "
+                 "delta are recorded so drift is subtractable at audit; a discard, a simulated pair or "
+                 "an aborted subject RESETS the sequence to 1, never skips."),
     },
 }
 
