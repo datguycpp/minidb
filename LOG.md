@@ -4725,3 +4725,35 @@ Nothing above the first entry was edited in the move.
   the consumer side is already shaped for it (`ambient_map.completed_pairs` keys on
   `verdict in ("pass","miss")`), so a `miss` would surface in the horizon sentence as "pair complete,
   verdict=miss" without a second reader change. Held for @default as before.
+
+- **Two defects in the pair machinery fixed (@qa's cross-band catch, @security's torn-line catch) — both
+  code defects, not rule amendments, so they land while the freeze sentence is still with @default.**
+  *`pair_sequence` never used the row key.* It was fed `load_pairs(PAIR_RECORD) + [gate_entry]` with no
+  `launch_row` filter, so once both watchers are live a night pair and an afternoon pair count toward
+  the **same five** — the first genuine sequence could be a cross-band mix judged on one median+spread
+  and labelled "CONDITIONAL on the night mode" by whichever watcher emitted fifth. @research's Simpson
+  argument was aimed at the regression; it landed harder on the verdict. One predicate closes it:
+  `pair_sequence(..., row=comparator)` skips other rows' lines, and the reset is per row for the same
+  reason (a discard in the afternoon band must not wipe the night sequence). The key was already on
+  every line (`launch_row`, which — unlike `live_identity` — never changes for a pending row), and
+  `gate_entry` now carries it. Tests: `test_a_sequence_is_scoped_to_one_row`,
+  `test_a_discard_in_one_band_does_not_reset_the_other`. The note now states the per-row scope and the
+  marker test demands `launch_row` + `per row` in both pending rows.
+  *Three readers, one parser, refuse on a torn line.* `load_pairs` (baseline_attempts), `verdict_exists`
+  (pair_watch) and `completed_pairs` (ambient_map) each parsed the ledger with their own `json.loads`
+  loop and `except ValueError: continue`. "Skipped, never invented" was right for a report reader; the
+  ledger gates verdicts now, so a dropped line shrinks the sequence (4/5, undecided, the watcher
+  continues) and shifts any n-dependent threshold, with nothing printing a difference. All three now
+  call `ambient_map.load_pair_record`, which raises `PairRecordError` naming the line; `pair_watch`
+  stops cleanly (exit 0, so `Restart=on-failure` does not re-enter it), `baseline_attempts` refuses the
+  verdict with exit 6, `ambient_map --modes` prints REFUSED and returns 3. Tests: `TornLedgerTest`
+  refuses in all three readers, line number asserted on the first.
+  *Left alone, on purpose:* the ledger regression itself (evaluate-at-emission, `r_crit(n)`,
+  `n`/`r`/threshold/fields/timestamp/ledger-path stamped into the verdict record, the decline-disposition
+  home) is the freeze sentence @default has not written yet, and it is a rule about what a verdict means
+  — not a defect — so none of it is implemented here. Whatever the word is, two things are already true
+  in the tree: the ledger path is stamped on every line (`pair_record`), and the note's marker set is
+  enforced, so a decline written into a pending row's note has to preserve every existing marker or the
+  suite goes red.
+  Suite **712 OK (1 skipped)**; live `--modes` unchanged (`night: measured-unjudged; afternoon:
+  measured-unjudged`).

@@ -167,24 +167,26 @@ def parse_stamp(text):
 
 
 def load_pairs(path=None):
-    """The durable pair record, parsed. A malformed line is skipped, never invented."""
-    path = PAIR_RECORD if path is None else path
-    entries = []
-    if os.path.exists(path):
-        with open(path) as handle:
-            for line in handle:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    entries.append(json.loads(line))
-                except ValueError:
-                    continue
-    return entries
+    """The durable pair record, parsed through the one shared reader (ambient_map.load_pair_record).
+
+    It refuses on a torn line with the line number instead of skipping: the ledger gates verdicts now,
+    and a skipped line would shrink the sequence without anything printing a difference. One parser for
+    all three readers is the point — a consumer that skips while another refuses is the same
+    producer/reader disagreement that produced the false `measured=0`.
+    """
+    return ambient_map.load_pair_record(PAIR_RECORD if path is None else path)
 
 
-def pair_sequence(records, length=PAIR_SEQUENCE_LENGTH):
+def pair_sequence(records, length=PAIR_SEQUENCE_LENGTH, row=None):
     """The trailing run of admissible pairs, newest last. A discard resets it — never skips.
+
+    `row` filters to one launch identity when given. Without it a night pair and an afternoon pair
+    count toward the same five: the two bands have different load distributions by construction, so
+    the first genuine sequence could be a cross-band mix, judged on one median+spread and labelled
+    "CONDITIONAL on the night mode" by whichever watcher happened to emit fifth. The row key is
+    already on every durable line (`launch_row`, which — unlike `live_identity` — never changes for a
+    pending row), so this is a filter, not a new stamp. The reset is per row for the same reason: a
+    discard in the afternoon band must not wipe the night sequence.
 
     A simulated pair is never admissible: its subject gate compares the captured load against itself,
     so it passes unconditionally and measures nothing. Skipping either kind would let five pairs
@@ -193,6 +195,8 @@ def pair_sequence(records, length=PAIR_SEQUENCE_LENGTH):
     """
     run = []
     for entry in records:
+        if row is not None and entry.get("launch_row") != row:
+            continue
         if entry.get("simulated") or entry.get("pair_status") != "complete" \
                 or entry.get("pair_verdict") not in ("pass", "miss"):
             run = []
@@ -585,9 +589,14 @@ def main(argv=None):
 
     # The gate call is made on the SEQUENCE, not on this pair. Written on every invocation so the
     # newest record always states how far the run has got, and so a reader never has to reconstruct it.
-    gate_entry = {"simulated": simulate is not None, "pair_status": pair_status,
-                  "pair_verdict": pair_verdict, "ratio": ratio}
-    sequence = pair_sequence(load_pairs(PAIR_RECORD) + [gate_entry])
+    gate_entry = {"launch_row": comparator, "simulated": simulate is not None,
+                  "pair_status": pair_status, "pair_verdict": pair_verdict, "ratio": ratio}
+    try:
+        sequence = pair_sequence(load_pairs(PAIR_RECORD) + [gate_entry], row=comparator)
+    except ambient_map.PairRecordError as error:
+        print("pair record: REFUSED — %s" % error)
+        release_lock(locals().get("lock"))
+        return 6
     verdict["sequence_length"] = len(sequence)
     verdict["sequence_ratios"] = [entry["ratio"] for entry in sequence]
     if pair_verdict is not None and not gate_entry["simulated"] and len(sequence) >= PAIR_SEQUENCE_LENGTH:

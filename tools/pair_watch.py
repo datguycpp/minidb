@@ -81,24 +81,18 @@ def verdict_exists(spec, path=None):
     path = PAIR_RECORD if path is None else path
     if not os.path.exists(path):
         return False
-    with open(path) as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
-            # A verdict, not merely a completed invocation: a `complete` pair whose loops never parsed
-            # (undecided) has measured nothing and must not block the next window.
-            if entry.get("launch_row") != spec:
-                continue
-            if entry.get("pair_status") == "complete" and entry.get("verdict") in ("pass", "miss"):
-                return True
-            # A measured baseline is spend already made: re-launching re-measures the ceiling.
-            if entry.get("pair_status") == "baseline-only":
-                return True
+    # One shared parser, and it refuses on a torn line (ambient_map.load_pair_record): a reader that
+    # skips what another refuses is the producer/reader disagreement this gate exists to avoid.
+    for entry in ambient_map.load_pair_record(path):
+        # A verdict, not merely a completed invocation: a `complete` pair whose loops never parsed
+        # (undecided) has measured nothing and must not block the next window.
+        if entry.get("launch_row") != spec:
+            continue
+        if entry.get("pair_status") == "complete" and entry.get("verdict") in ("pass", "miss"):
+            return True
+        # A measured baseline is spend already made: re-launching re-measures the ceiling.
+        if entry.get("pair_status") == "baseline-only":
+            return True
     return False
 
 
@@ -183,10 +177,20 @@ def main(argv=None):
           % (revision(), args.comparator, max(0.0, base - tolerance), base + tolerance, args.interval,
              args.dry_run, args.log), flush=True)
     if args.once or args.dry_run:
-        outcome = poll(args.comparator, base, tolerance, args.dry_run, args.log)
+        try:
+            outcome = poll(args.comparator, base, tolerance, args.dry_run, args.log)
+        except ambient_map.PairRecordError as error:
+            print("pair_watch: ledger REFUSED — %s. Stopping: a torn ledger is not a window." % error)
+            return 0                       # clean stop; Restart=on-failure must not loop into it
         return 0 if outcome == "spent" else (2 if outcome == "stop" else 3)
     while True:
-        outcome = poll(args.comparator, base, tolerance, False, args.log)
+        try:
+            outcome = poll(args.comparator, base, tolerance, False, args.log)
+        except ambient_map.PairRecordError as error:
+            # The ledger gates verdicts now. A torn line stops this watcher the same way an
+            # instrument refusal does — cleanly, so the supervisor does not restart it into the wall.
+            print("pair_watch: ledger REFUSED — %s. Stopping: a torn ledger is not a window." % error)
+            return 0
         if outcome == "spent":
             print("pair_watch: a pair ran; stopping this watcher (one spend per launch by design)")
             return 0

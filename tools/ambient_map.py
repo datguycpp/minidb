@@ -665,21 +665,41 @@ def row_outcomes(path, minimum=MODE_MIN_SAMPLES, share=MODE_SHARE):
 OUTCOME_MEASURED_UNJUDGED = "measured-unjudged"
 
 
+class PairRecordError(Exception):
+    """A ledger line that cannot be read. Refused with its line number — never skipped.
+
+    "Skipped, never invented" was right for a report reader; the ledger now gates verdicts, so a
+    skipped line is quietly lost evidence: a dropped pair shrinks the sequence (4/5, undecided, the
+    watcher continues) and shifts any n-dependent threshold computed over the ledger. All three
+    readers parse through `load_pair_record`, so one consumer cannot refuse while another skips —
+    the producer/reader disagreement that produced the false `measured=0`, worn by the parse layer.
+    """
+
+
+def load_pair_record(path):
+    """Every line of the durable pair record, or PairRecordError naming the line."""
+    entries = []
+    if not path or not os.path.exists(path):
+        return entries
+    with open(path) as handle:
+        for number, line in enumerate(handle, 1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entries.append(json.loads(line))
+            except ValueError as error:
+                raise PairRecordError("pair record %s line %d: %s — refusing rather than dropping a "
+                                      "line from a ledger that gates verdicts" % (path, number, error))
+    return entries
+
+
 def completed_pairs(pair_record):
     """Identities whose pair is complete with a real verdict -- presence beats any later absence."""
     done = {}
-    if pair_record and os.path.exists(pair_record):
-        with open(pair_record) as handle:
-            for line in handle:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if entry.get("pair_status") == "complete" and entry.get("verdict") in ("pass", "miss"):
-                    done[entry.get("launch_row")] = entry["verdict"]
+    for entry in load_pair_record(pair_record):
+        if entry.get("pair_status") == "complete" and entry.get("verdict") in ("pass", "miss"):
+            done[entry.get("launch_row")] = entry["verdict"]
     return done
 
 
@@ -794,7 +814,11 @@ def modes(path, target=TARGET_LOAD, band=BAND, share=MODE_SHARE, max_age=MAX_AGE
               % (age, max_age))
         return 3
 
-    horizon = horizon_status(path)
+    try:
+        horizon = horizon_status(path)
+    except PairRecordError as error:
+        print("ambient_modes: REFUSED — %s" % error)
+        return 3
     print("horizon: ends %04d-%02d-%02d %02d:%02d local | days_left=%.2f | sampler=%s | coverage=%.1fh "
           "largest_gap=%.1fh"
           % (HORIZON_END[0], HORIZON_END[1], HORIZON_END[2], HORIZON_END[3], HORIZON_END[4],

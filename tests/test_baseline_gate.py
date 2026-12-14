@@ -289,6 +289,56 @@ class PairSequenceTest(unittest.TestCase):
         records = [self.pair() for _ in range(4)] + [self.pair(simulated=True)]
         self.assertEqual(len(baseline_attempts.pair_sequence(records)), 0)
 
+    def test_a_sequence_is_scoped_to_one_row(self):
+        # A night pair and an afternoon pair must never count toward the same five: the two bands have
+        # different load distributions by construction, so a cross-band mix would be judged on one
+        # median+spread and labelled with whichever mode emitted fifth.
+        records = ([self.pair(launch_row="gate3:d89f689+:0.38") for _ in range(3)]
+                   + [self.pair(launch_row="gate3:d89f689+:0.72") for _ in range(2)])
+        self.assertEqual(len(baseline_attempts.pair_sequence(records, row="gate3:d89f689+:0.38")), 3)
+        self.assertEqual(len(baseline_attempts.pair_sequence(records, row="gate3:d89f689+:0.72")), 2)
+
+    def test_a_discard_in_one_band_does_not_reset_the_other(self):
+        night = ([self.pair(launch_row="night") for _ in range(2)]
+                 + [{"launch_row": "night", "pair_status": "discarded"}]
+                 + [self.pair(launch_row="night")])
+        afternoon = [self.pair(launch_row="afternoon") for _ in range(4)]
+        mixed = night + afternoon
+        self.assertEqual(len(baseline_attempts.pair_sequence(mixed, row="night")), 1)
+        self.assertEqual(len(baseline_attempts.pair_sequence(mixed, row="afternoon")), 4)
+
+
+class TornLedgerTest(unittest.TestCase):
+    """A torn ledger line is refused with its number in every reader -- never skipped.
+
+    A skip would shrink the sequence (4/5, undecided, the watcher continues) and shift any
+    n-dependent threshold computed over the ledger, with nothing printing a difference.
+    """
+
+    def torn(self):
+        directory = tempfile.mkdtemp()
+        path = os.path.join(directory, "pairs.jsonl")
+        with open(path, "w") as handle:
+            handle.write(json.dumps({"launch_row": "gate3:d89f689+:0.38", "pair_status": "complete",
+                                     "verdict": "pass", "pair_verdict": "pass", "ratio": 0.4}) + "\n")
+            handle.write('{"launch_row": "gate3:d89f689+:0.38", "pair_st')   # torn final line
+        return path
+
+    def test_baseline_attempts_refuses_with_the_line_number(self):
+        path = self.torn()
+        with self.assertRaises(ambient_map.PairRecordError) as caught:
+            baseline_attempts.load_pairs(path)
+        self.assertIn("line 2", str(caught.exception))
+
+    def test_pair_watch_refuses(self):
+        import pair_watch
+        with self.assertRaises(ambient_map.PairRecordError):
+            pair_watch.verdict_exists("gate3:d89f689+:0.38", self.torn())
+
+    def test_the_horizon_reader_refuses(self):
+        with self.assertRaises(ambient_map.PairRecordError):
+            ambient_map.completed_pairs(self.torn())
+
 
 class FrozenRunTest(unittest.TestCase):
     """The baseline leg must run the frozen engine, and the stamp it produces must reach the record."""
