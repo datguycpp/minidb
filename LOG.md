@@ -4995,3 +4995,18 @@ Nothing above the first entry was edited in the move.
   degenerate split, recomputable r; @qa: `r` recomputable from the stamped inputs, threshold equal to
   r_crit at that n, ledger path agreeing with the pair lines' `pair_record`, ranges read beside the
   false.
+  **Pin re-anchoring at the landing (the one edit that must succeed):** the pin guards presence of the
+  declared concepts; where the authored sentence carries a concept in other wording, **commit 1 updates
+  that pin's string alongside the sentence, in the same reviewed commit, and names the move** ("pin
+  re-anchored `X` -> authored wording, same concept" in the commit message and LOG line) -- a guard
+  silently re-anchored behind a prose-only message is the message-vs-content class. **The boundary: a
+  pin's string re-anchors only if the machinery whose BEHAVIOR the string describes does not read it** --
+  not the marker test that checks its presence (a pin test is an omission tripwire, not a reader of the
+  referent). Numbers, field names, identifiers, statistics names, tokens and reason strings conform to
+  the code and are carried verbatim by the authored sentence; only free-prose concepts re-anchor.
+  Applying the boundary (generate the list by the boundary, do not maintain it by hand): re-anchorable
+  now = `gross-drift detector`, `instrument-contaminated` -- the labels naming how a human reads a
+  result. Frozen because machinery acts on them: `N=5` (`PAIR_SEQUENCE_LENGTH`), `1.02` (band), `90s`
+  (`exit_at + 90`), `baseline_pre_load5`, `launch_row`, `median`, `max-min` (`AGGREGATE_RULE`),
+  `consecutive` (reset-on-discard semantics, :101/:260/:272), `per row` (`row=comparator`),
+  `evidence-only`, `accumulated ledger`, the hold token and the degenerate reasons.
