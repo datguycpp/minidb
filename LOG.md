@@ -5010,3 +5010,14 @@ Nothing above the first entry was edited in the move.
   (`exit_at + 90`), `baseline_pre_load5`, `launch_row`, `median`, `max-min` (`AGGREGATE_RULE`),
   `consecutive` (reset-on-discard semantics, :101/:260/:272), `per row` (`row=comparator`),
   `evidence-only`, `accumulated ledger`, the hold token and the degenerate reasons.
+  **The post-verdict stamp audit's own disposition (it runs after the verdict exists, so it cannot be
+  fail-closed at emission):** the audit stamps its outcome (`pass` / `fail`, fields checked, discrepancy
+  named). On `fail` it opens a **dated successor naming the finding -- no retroactive flip of the verdict
+  itself**, same form as a fire. An audit-fail successor names an **implementation defect and its fix,
+  not a reference change**: every other successor says the baseline moved; this one says the emission code
+  produced a verdict whose evidence field does not corroborate its own record -- an instrument repair, not
+  a moved referent, and a reader opening the chain should see which at a glance. If the ledger line or
+  its `pair_record` cannot be resolved (torn line, unresolvable path, a `pair_record` disagreeing with the
+  pair lines' own stamps) that is NOT a pass: stamp **`audit: unavailable`** with the reason -- reusing
+  the ledger-refusal vocabulary -- and treat it as `fail` for disposition, so "not performed" and
+  "passed" are never the same blank in the record.
