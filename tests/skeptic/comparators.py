@@ -81,7 +81,10 @@ COMPARATORS = {
                  "five ratios against baseline_pre_load5 before reading any verdict -- if they "
                  "correlate the sequence is instrument-contaminated, not an engine result. The "
                  "five-point guard is a gross-drift detector only: the powered regression is the "
-                 "accumulated ledger of every admissible pair ever recorded. No parameter above "
+                 "accumulated ledger of every admissible pair ever recorded. HOLD until the "
+                 "emission-regression rule lands: no pair is admissible (RULE_LANDING_REV is None), "
+                 "pairs already measured are evidence-only and still spend budget with no refund, "
+                 "and a dirty tree or an unresolvable rev is inadmissible. No parameter above "
                  "moved."),
     },
     "gate3:d89f689+:0.72": {
@@ -122,7 +125,9 @@ COMPARATORS = {
                  "any verdict, correlate the five ratios against baseline_pre_load5 (recorded at both "
                  "ends on every pair). If they correlate, in-pair normalisation did not remove load "
                  "response and the sequence reads as instrument-contaminated, not as an engine "
-                 "result. That five-point guard is a gross-drift detector only: at N=5 even a naive "
+                 "result. HOLD until the emission-regression rule lands (RULE_LANDING_REV is None): "
+                 "no pair is admissible, pairs already measured are evidence-only and still spend "
+                 "budget with no refund, and a dirty tree or an unresolvable rev is inadmissible. That five-point guard is a gross-drift detector only: at N=5 even a naive "
                  "significance threshold needs |r| >= 0.88, which random five-point sets clear by "
                  "luck, so it sees near-deterministic contamination and nothing marginal. The powered "
                  "regression is the accumulated ledger -- every admissible pair ever recorded, "

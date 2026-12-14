@@ -4803,3 +4803,35 @@ Nothing above the first entry was edited in the move.
   @research's standing check — run the sentence reader against a new stop state before the state ships
   — is now what `TornLedgerTest` and the `HorizonOutcomeSetTest` additions do: every reachable state is
   reached from a temp log, not described in a docstring.
+
+- **The hold is armed: no pair is admissible until the emission-regression rule lands, so the unguarded
+  window is closed without writing a word of @default's sentence.** Three discard-only pieces, none
+  encoding rule wording:
+  *`RULE_LANDING_REV = None`* (baseline_attempts) — the commit that lands the sentence. None means **no
+  pair is admissible**, so `pair_sequence` never reaches 5 and no verdict can exist. Admissibility is
+  `rev_admissible(stamped, dirty, landing)`: the stamp must resolve **uniquely** to a commit and
+  `git merge-base --is-ancestor landing stamped` must hold (self-inclusive — the landing commit's own
+  tree is admissible), never a comparison of hash strings: `3984e42` is an ancestor of `0a81b75` while
+  `"0a81b75" < "3984e42"`. *Uniqueness is checked on `--disambiguate`'s object list, not on
+  `rev-parse --verify <stamp>^{commit}`* — verified here that `3e4c` matches two objects yet
+  `--verify` peels one of them happily, so the verify form would let an ambiguous prefix pass.
+  *`dirty` is stamped on every pair line* (`tree_dirty()` = `git status --porcelain`, a failed git call
+  reads as dirty) and admissibility requires clean: `revision()` is a bare `--short HEAD`, so a pair
+  launched from a tree at the landing rev with uncommitted edits would otherwise cross the boundary
+  with no landing commit for what it carries.
+  *`EMISSION_HOLD_TOKEN`* (`EMISSION_REGRESSION_RULE_FROZEN`) — the second lock: a pass/miss verdict is
+  refused unless the emitting row's own note carries the token, so setting the landing rev without
+  writing the rule still cannot emit; the pair is recorded as evidence, the verdict does not land, and
+  the harness returns **exit 6** so the watcher stops (deterministic, not a window).
+  *The hold text is in both pending rows* (evidence-only, still spends budget with no refund, dirty or
+  unresolvable rev inadmissible) and the marker test demands `evidence-only` + `RULE_LANDING_REV`.
+  *Tests:* `RuleBoundaryHoldTest` — nothing admissible while `RULE_LANDING_REV is None`; ancestry is
+  self-inclusive and directional (`HEAD` admissible under `HEAD~1`, not the reverse); dirty / `unknown`
+  / `deadbeef` / empty all inadmissible; a pair below the boundary **voids** the run rather than being
+  skipped; the emission token is absent from both pending notes today. `test_a_verdict_carries_both_legs_spreads`
+  amended to `sequence=0/5` under the hold, with a sibling `test_a_post_landing_pair_counts_in_its_sequence`
+  that releases the boundary (landing = HEAD, `tree_dirty` False) and reads `1/5`.
+  Suite **721 OK (1 skipped)**; `make verify` 5/5 (721 tests, corpus 293/293, crash 100/100, docs 7/7).
+  *One thing the landing commit still owes:* set `RULE_LANDING_REV` to its own hash and name that hash
+  in LOG, and put the hold token in the emitting row's note — the three edits that convert the hold
+  into the rule.

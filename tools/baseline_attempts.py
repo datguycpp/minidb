@@ -124,6 +124,85 @@ FROZEN_RUNNER = os.path.join(REPO, "tests", "skeptic", "run_frozen_baseline.py")
 # which is how the two accepted baselines of 11-25 landed as HEAD-engine numbers under a `d89f689+`
 # identity (LOG: correction, "the baseline leg measures HEAD").
 FROZEN_WORKTREE = os.environ.get("MINIDB_FROZEN_WORKTREE", "/tmp/minidb-d89f689")
+
+# --- the emission rule's hold -------------------------------------------------------------------
+# The emission-regression rule (evaluated at verdict emission, r_crit(n), n/r/threshold/fields/
+# ledger-path stamped into the verdict record) is not written yet -- it is the room's open sentence.
+# A five-pair sequence can complete before it exists. Two discard-only locks keep an unruled verdict
+# from landing; neither encodes a word of the rule:
+#
+# 1. RULE_LANDING_REV -- the commit that lands the sentence. None = not landed, so NO pair is
+#    admissible, the sequence never reaches PAIR_SEQUENCE_LENGTH, and no verdict can exist. Pairs
+#    measured before the landing are evidence-only: recorded, stamped, counted against budget with no
+#    refund (MAX_ATTEMPTS=3 can close an evening before the rule lands -- that is the honest cost).
+#    When the sentence lands this is set to that commit's hash and named in LOG. Admissibility is
+#    `git merge-base --is-ancestor landing stamped` (self-inclusive), never a comparison of hash
+#    strings: short hashes do not sort chronologically (3984e42 is an ancestor of 0a81b75, while
+#    "0a81b75" < "3984e42" lexically).
+# 2. EMISSION_HOLD_TOKEN -- the marker a row's note carries once the rule is frozen. The emission gate
+#    refuses a pass/miss verdict whose emitting row's note lacks it, so setting the landing rev
+#    without writing the rule still cannot emit. A sentinel, not the rule's wording.
+RULE_LANDING_REV = None
+EMISSION_HOLD_TOKEN = "EMISSION_REGRESSION_RULE_FROZEN"
+
+
+def _resolve_commit(stamp, repo=REPO):
+    """Exactly one commit for this stamp, as a full sha — else None.
+
+    `--disambiguate` lists every object the prefix matches, and ambiguity is checked on that list
+    rather than trusted to `rev-parse --verify <stamp>^{commit}`: `3e4c` here peels happily to a
+    commit while matching two objects, and a short hash that was unambiguous at launch can grow
+    ambiguous as the repository grows. Unresolvable, ambiguous and non-commit stamps are all None,
+    so every caller fails closed the same way.
+    """
+    if not stamp:
+        return None
+    listed = subprocess.run(["git", "-C", repo, "rev-parse", "--disambiguate=%s" % stamp],
+                            capture_output=True, text=True).stdout.split()
+    commits = []
+    for full in listed:
+        kind = subprocess.run(["git", "-C", repo, "cat-file", "-t", full], capture_output=True, text=True)
+        if kind.stdout.strip() == "commit":
+            commits.append(full)
+    return commits[0] if len(commits) == 1 else None
+
+
+def rev_admissible(stamped, dirty=False, landing=None, repo=REPO):
+    """The hold's boundary: the pair's rev resolves uniquely, descends from the rule-landing commit
+    (self-inclusive), and the tree it ran in was clean.
+
+    `dirty` is stamped on the pair line because `revision()` is `git rev-parse --short HEAD` and
+    nothing else: a pair launched from a tree at the landing rev but with uncommitted edits would
+    otherwise cross the boundary without a landing commit existing for what it carries.
+    """
+    landing = RULE_LANDING_REV if landing is None else landing
+    if dirty or not landing or not stamped or stamped == "unknown":
+        return False
+    stamped_full = _resolve_commit(stamped, repo)
+    landing_full = _resolve_commit(landing, repo)
+    if not stamped_full or not landing_full:
+        return False
+    result = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", landing_full, stamped_full],
+                            capture_output=True)
+    return result.returncode == 0
+
+
+def tree_dirty(repo=REPO):
+    """Any uncommitted or untracked change in the working tree. A failed git call is dirty (fail closed)."""
+    result = subprocess.run(["git", "-C", repo, "status", "--porcelain"], capture_output=True, text=True)
+    if result.returncode != 0:
+        return True
+    return bool(result.stdout.strip())
+
+
+def emission_rule_frozen(spec):
+    """True only when the emitting row's own note carries the hold token (the rule is frozen)."""
+    sys.path.insert(0, os.path.join(REPO, "tests", "skeptic"))
+    from comparators import lookup
+    entry, _problem = lookup(spec)
+    return EMISSION_HOLD_TOKEN in (((entry or {}).get("note") or ""))
+
+
 STRATUM_EDGES = (1.0, 1.2, 1.5, 1.8, 2.0)
 
 
@@ -177,7 +256,7 @@ def load_pairs(path=None):
     return ambient_map.load_pair_record(PAIR_RECORD if path is None else path)
 
 
-def pair_sequence(records, length=PAIR_SEQUENCE_LENGTH, row=None):
+def pair_sequence(records, length=PAIR_SEQUENCE_LENGTH, row=None, admissible=None):
     """The trailing run of admissible pairs, newest last. A discard resets it — never skips.
 
     `row` filters to one launch identity when given. Without it a night pair and an afternoon pair
@@ -196,6 +275,9 @@ def pair_sequence(records, length=PAIR_SEQUENCE_LENGTH, row=None):
     run = []
     for entry in records:
         if row is not None and entry.get("launch_row") != row:
+            continue
+        if admissible is not None and not admissible(entry):
+            run = []          # a pair below the rule boundary is evidence only; it does not count
             continue
         if entry.get("simulated") or entry.get("pair_status") != "complete" \
                 or entry.get("pair_verdict") not in ("pass", "miss"):
@@ -590,9 +672,12 @@ def main(argv=None):
     # The gate call is made on the SEQUENCE, not on this pair. Written on every invocation so the
     # newest record always states how far the run has got, and so a reader never has to reconstruct it.
     gate_entry = {"launch_row": comparator, "simulated": simulate is not None,
-                  "pair_status": pair_status, "pair_verdict": pair_verdict, "ratio": ratio}
+                  "pair_status": pair_status, "pair_verdict": pair_verdict, "ratio": ratio,
+                  "rev": revision(), "dirty": tree_dirty()}
     try:
-        sequence = pair_sequence(load_pairs(PAIR_RECORD) + [gate_entry], row=comparator)
+        sequence = pair_sequence(load_pairs(PAIR_RECORD) + [gate_entry], row=comparator,
+                                 admissible=lambda entry: rev_admissible(entry.get("rev"),
+                                                                         bool(entry.get("dirty"))))
     except ambient_map.PairRecordError as error:
         print("pair record: REFUSED — %s" % error)
         release_lock(locals().get("lock"))
@@ -610,6 +695,12 @@ def main(argv=None):
         verdict["status"] = "pass" if median + spread < 0.5 else "undecided"
     if gate_entry["simulated"]:
         verdict["simulated"] = True
+    emission_refused = None
+    if verdict["status"] in ("pass", "miss") and not emission_rule_frozen(comparator):
+        # The second lock: a verdict needs the rule frozen in the note that emits it. Setting
+        # RULE_LANDING_REV without writing the sentence would otherwise be enough to emit.
+        emission_refused = "emission-regression rule not frozen in %s's note" % comparator
+        verdict["status"] = "undecided"
     detail = ""
     if ratio is not None:
         detail = (" pair_ratio=%.4f pair_verdict=%s baseline=%.1f subject=%.1f spreads=%s%%/%s%%"
@@ -628,6 +719,10 @@ def main(argv=None):
               "median %.4f + spread %.4f."
               % (verdict["status"], verdict["mode_label"], len(sequence),
                  verdict.get("sequence_median", 0.0), verdict.get("sequence_spread", 0.0)))
+
+    if emission_refused:
+        print("verdict REFUSED — %s. The pair is recorded as evidence; no verdict lands until the "
+              "rule is frozen." % emission_refused)
 
     # Durable pair record, keyed by the LAUNCH identity. Identity-follows-capture means the verdict's own
     # identity is the captured one (0.41 here, not 0.38), so a stop gate keyed on the verdict identity would
@@ -649,6 +744,9 @@ def main(argv=None):
                 "sequence_median": verdict.get("sequence_median"),
                 "sequence_spread": verdict.get("sequence_spread"),
                 "simulated": simulate is not None,
+                "dirty": tree_dirty(),
+                "rule_landing_rev": RULE_LANDING_REV,
+                "rev_admissible": rev_admissible(gate_entry["rev"], gate_entry["dirty"]),
                 "discarded_reason": discarded,
                 "inter_leg_seconds": (subject or {}).get("inter_leg_seconds"),
                 "delta_signed": (subject or {}).get("delta_signed"),
@@ -694,6 +792,8 @@ def main(argv=None):
                                baseline["values"]))
     print("citation label: 'obtained under %d attempts of the %s capture (D~%.0fs), comparator row %s' — "
           "no causal claim about ambient attaches." % (len(attempts), INSTRUMENT, INSTRUMENT_D, comparator))
+    if emission_refused:
+        return 6          # determined refusal, same code as an instrument refusal: the watcher stops
     return 0
 
 

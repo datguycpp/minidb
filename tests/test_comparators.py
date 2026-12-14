@@ -45,7 +45,8 @@ class ComparatorTest(unittest.TestCase):
         markers = ("N=5", "consecutive", "median", "max-min", "1.02", "90s",
                    "baseline_pre_load5", "instrument-contaminated",
                    "gross-drift detector", "accumulated ledger",
-                   "launch_row", "per row")
+                   "launch_row", "per row",
+                   "evidence-only", "RULE_LANDING_REV")
         for identity, entry in COMPARATORS.items():
             if entry.get("gate") != "gate3" or not entry.get("pending"):
                 continue

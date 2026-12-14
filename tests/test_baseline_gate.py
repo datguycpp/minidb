@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -130,12 +131,48 @@ class TrailingStateTest(unittest.TestCase):
         output = buffer.getvalue()
         self.assertEqual(code, 0)
         # Amended with the rule: one pair is evidence, not the gate. 900 vs 1030 is a pair miss at
-        # ratio 0.8738; the gate stays undecided until five consecutive admissible pairs exist.
+        # ratio 0.8738. And amended again with the hold: the emission rule is not frozen, so
+        # RULE_LANDING_REV is None and no pair is admissible -- the sequence reads 0/5 even for a
+        # pair that would otherwise count. `test_a_post_landing_pair_counts_in_its_sequence` covers
+        # the 1/5 case with the boundary released.
         self.assertIn("pair_verdict=miss", output)
         self.assertIn("pair_ratio=0.8738", output)
-        self.assertIn("sequence=1/5", output)
+        self.assertIn("sequence=0/5", output)
         self.assertIn("spreads=5.8%/3.1%", output)
         self.assertNotIn("gate 3 miss", output)
+
+    def test_a_post_landing_pair_counts_in_its_sequence(self):
+        # With the boundary released (a landing rev set and a clean tree) the same pair reads 1/5.
+        import subprocess
+        head = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"],
+                              capture_output=True, text=True).stdout.strip()
+        path = self.log([(self.now - 300 + i * 5, 0.35) for i in range(60)])
+        original = (baseline_attempts.AMBIENT, baseline_attempts.LOG, baseline_attempts.read_load,
+                    baseline_attempts.read_loads, baseline_attempts.run_attempt,
+                    baseline_attempts.tree_dirty, baseline_attempts.RULE_LANDING_REV)
+        baseline_attempts.AMBIENT, baseline_attempts.LOG = path, os.devnull
+        baseline_attempts.read_load = lambda: 0.38
+        baseline_attempts.read_loads = lambda: (0.38, 0.38, 0.38)
+        baseline_attempts.tree_dirty = lambda: False
+        baseline_attempts.RULE_LANDING_REV = head
+        calls = {"n": 0}
+
+        def fake(number, spec, *extra, **kwargs):
+            calls["n"] += 1
+            return ({"attempt": number, "exit": 0, "seconds": 1.0,
+                     "values": {"loop": 1030.0 if calls["n"] == 1 else 900.0, "loop_spread": 5.8}}, "")
+
+        baseline_attempts.run_attempt = fake
+        buffer = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buffer):
+                baseline_attempts.main(["--no-wait", "--comparator", "gate3:d89f689+:0.38",
+                                        "--subject-comparator", "gate3:d89f689+:0.38"])
+        finally:
+            (baseline_attempts.AMBIENT, baseline_attempts.LOG, baseline_attempts.read_load,
+             baseline_attempts.read_loads, baseline_attempts.run_attempt,
+             baseline_attempts.tree_dirty, baseline_attempts.RULE_LANDING_REV) = original
+        self.assertIn("sequence=1/5", buffer.getvalue())
 
     def test_a_stale_log_is_stale(self):
         path = self.log([(self.now - 10 ** 5, 0.55)])
@@ -425,6 +462,45 @@ class FrozenRunTest(unittest.TestCase):
         self.assertEqual(record["leg"], "subject")
         self.assertNotIn("engine_sha256", record)
         self.assertNotIn("--worktree", text)
+
+
+class RuleBoundaryHoldTest(unittest.TestCase):
+    """The hold that keeps an unruled verdict from landing: no landing rev, no admissible pair."""
+
+    def head(self, parent=False):
+        ref = "HEAD~1" if parent else "HEAD"
+        return subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", ref],
+                              capture_output=True, text=True).stdout.strip()
+
+    def test_no_pair_is_admissible_until_the_rule_lands(self):
+        self.assertIsNone(baseline_attempts.RULE_LANDING_REV)
+        self.assertFalse(baseline_attempts.rev_admissible(self.head()))
+
+    def test_the_boundary_is_ancestry_self_inclusive_and_not_string_order(self):
+        head, parent = self.head(), self.head(parent=True)
+        self.assertTrue(baseline_attempts.rev_admissible(head, landing=head))     # self-inclusive
+        self.assertTrue(baseline_attempts.rev_admissible(head, landing=parent))
+        self.assertFalse(baseline_attempts.rev_admissible(parent, landing=head))
+
+    def test_a_dirty_tree_or_unknown_stamp_is_inadmissible(self):
+        landing = self.head()
+        self.assertFalse(baseline_attempts.rev_admissible(self.head(), dirty=True, landing=landing))
+        self.assertFalse(baseline_attempts.rev_admissible("deadbeef", landing=landing))
+        self.assertFalse(baseline_attempts.rev_admissible("unknown", landing=landing))
+        self.assertFalse(baseline_attempts.rev_admissible("", landing=landing))
+
+    def test_a_pair_below_the_boundary_voids_the_run(self):
+        pair = {"pair_status": "complete", "pair_verdict": "pass", "ratio": 0.4, "launch_row": "r"}
+        records = [pair, pair, dict(pair, rev="old")]
+        sequence = baseline_attempts.pair_sequence(records, row="r",
+                                                   admissible=lambda e: e.get("rev") != "old")
+        self.assertEqual(len(sequence), 0)     # an ineligible pair resets, it is not skipped
+
+    def test_the_emission_gate_is_armed_until_the_token_is_in_the_note(self):
+        # The hold token is the sentinel the rule's landing writes into the row note; absent today,
+        # so a verdict cannot be emitted even if RULE_LANDING_REV were set.
+        self.assertFalse(baseline_attempts.emission_rule_frozen("gate3:d89f689+:0.38"))
+        self.assertFalse(baseline_attempts.emission_rule_frozen("gate3:d89f689+:0.72"))
 
 
 class FrozenEnginePinTest(unittest.TestCase):
