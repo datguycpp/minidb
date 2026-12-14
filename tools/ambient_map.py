@@ -728,7 +728,22 @@ def stop_reasons(watch_log=WATCH_LOG):
     return stops
 
 
-def row_horizon_outcome(row, forwards, measured_by_row, done, live, stops=None):
+def hold_rows(pair_record):
+    """Rows whose pair is held as evidence-only because the emission rule is not frozen.
+
+    The pair line stamps `hold: "rule-not-frozen"` when either lock refuses (the landing rev is unset
+    or the hold token is absent from the emitting note). The pair is COMPLETE and the instrument ran --
+    filing that under "the pair is not complete" or under an instrument refusal would be one more
+    absence claim about a state that is neither.
+    """
+    held = set()
+    for entry in load_pair_record(pair_record):
+        if entry.get("hold") == "rule-not-frozen":
+            held.add(entry.get("launch_row"))
+    return held
+
+
+def row_horizon_outcome(row, forwards, measured_by_row, done, live, stops=None, held=None):
     """One sentence for one row, from that row's own status.
 
     A recorded verdict is checked FIRST: a complete pair at 16:00 followed by a dead sampler at 23:59 must
@@ -749,6 +764,9 @@ def row_horizon_outcome(row, forwards, measured_by_row, done, live, stops=None):
     label = row["label"]
     if key in done:
         return "%s: pair complete, verdict=%s (mode-labelled) — no horizon sentence owed" % (label, done[key])
+    if key in (held or ()):
+        return ("%s: rule-not-frozen — the pair ran and is complete, recorded as evidence-only; the "
+                "emission-regression rule is not frozen, so no verdict can be emitted" % label)
     if measured_here:
         return ("%s: %s — a real measurement exists and the pair is not complete; the baseline carries past "
                 "the horizon as the row's captured load (half-pair rule) and the subject question carries "
@@ -807,8 +825,9 @@ def horizon_status(path, now=None, end=None, watch_log=WATCH_LOG, attempt_log=AT
         forwards, _measured_total, returned, measured_by_row = forward_counts(watch_log, attempt_log)
         done = completed_pairs(pair_record)
         stops = stop_reasons(watch_log)
+        held = hold_rows(pair_record)
         result["per_row_outcomes"] = [row_horizon_outcome(row, forwards, measured_by_row, done, live,
-                                                          stops)
+                                                          stops, held)
                                       for row in result["rows"]]
         result["per_row"] = ["%s: %s" % (row["label"],
                                          "never reached yes (0 candidate windows)"

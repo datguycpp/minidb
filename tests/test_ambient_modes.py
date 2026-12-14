@@ -278,6 +278,23 @@ class HorizonOutcomeSetTest(unittest.TestCase):
         finally:
             shutil.rmtree(directory)
 
+    def test_a_held_pair_reads_rule_not_frozen(self):
+        # A complete pair recorded while the emission rule is unfrozen is neither "not complete" nor
+        # an instrument refusal: the instrument ran and the pair is complete.
+        watch = [{"row": "gate3:d89f689+:0.38", "action": "launch"}]
+        attempts = [{"comparator": "gate3:d89f689+:0.38", "values": {"loop": 1.0}, "exit": 0}]
+        pairs = [{"launch_row": "gate3:d89f689+:0.38", "pair_status": "complete",
+                  "verdict": "undecided", "hold": "rule-not-frozen"}]
+        directory, paths = self.build(self.fresh_ambient(), watch, attempts, pairs)
+        try:
+            night = [line for line in self.horizon(paths)["per_row_outcomes"]
+                     if line.startswith("night")][0]
+            self.assertIn("rule-not-frozen", night)
+            self.assertNotIn("not complete", night)
+            self.assertNotIn("instrument-unable", night)
+        finally:
+            shutil.rmtree(directory)
+
     def test_a_complete_pair_is_never_relabelled_by_a_dead_sampler(self):
         # Presence beats a later absence: the verdict stands even if the sampler died afterwards.
         stale = [(time.time() - 90000 + index * 5, 0.30) for index in range(1440)]

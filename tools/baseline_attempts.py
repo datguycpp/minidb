@@ -723,6 +723,9 @@ def main(argv=None):
     if emission_refused:
         print("verdict REFUSED — %s. The pair is recorded as evidence; no verdict lands until the "
               "rule is frozen." % emission_refused)
+    if RULE_LANDING_REV is None and pair_verdict is not None:
+        print("hold: rule-not-frozen — pair recorded as evidence-only; no pair is admissible until the "
+              "emission-regression rule lands (RULE_LANDING_REV is None).")
 
     # Durable pair record, keyed by the LAUNCH identity. Identity-follows-capture means the verdict's own
     # identity is the captured one (0.41 here, not 0.38), so a stop gate keyed on the verdict identity would
@@ -747,6 +750,11 @@ def main(argv=None):
                 "dirty": tree_dirty(),
                 "rule_landing_rev": RULE_LANDING_REV,
                 "rev_admissible": rev_admissible(gate_entry["rev"], gate_entry["dirty"]),
+                # Both locks report under one reason: the boundary unset (RULE_LANDING_REV is None) or
+                # the hold token absent from the emitting note. The horizon prints it verbatim rather
+                # than filing a measured, complete pair under "not complete" or "instrument unable".
+                "hold": ("rule-not-frozen"
+                         if (RULE_LANDING_REV is None or emission_refused) else None),
                 "discarded_reason": discarded,
                 "inter_leg_seconds": (subject or {}).get("inter_leg_seconds"),
                 "delta_signed": (subject or {}).get("delta_signed"),

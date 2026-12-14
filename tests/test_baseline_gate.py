@@ -139,7 +139,26 @@ class TrailingStateTest(unittest.TestCase):
         self.assertIn("pair_ratio=0.8738", output)
         self.assertIn("sequence=0/5", output)
         self.assertIn("spreads=5.8%/3.1%", output)
+        self.assertIn("hold: rule-not-frozen", output)
         self.assertNotIn("gate 3 miss", output)
+
+    def test_a_held_pair_stamps_rule_not_frozen_in_the_ledger(self):
+        path = self.log([(self.now - 300 + i * 5, 0.35) for i in range(60)])
+        original = (baseline_attempts.AMBIENT, baseline_attempts.LOG)
+        baseline_attempts.AMBIENT, baseline_attempts.LOG = path, os.devnull
+        buffer = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buffer):
+                baseline_attempts.main(["--simulate", "0", "--no-wait",
+                                        "--comparator", "gate3:d89f689+:0.38",
+                                        "--subject-comparator", "gate3:d89f689+:0.38"])
+        finally:
+            baseline_attempts.AMBIENT, baseline_attempts.LOG = original
+        with open(baseline_attempts.PAIR_RECORD) as handle:
+            rows = [json.loads(line) for line in handle if line.strip()]
+        self.assertEqual(rows[-1]["hold"], "rule-not-frozen")
+        self.assertIsNone(rows[-1]["rule_landing_rev"])
+        self.assertFalse(rows[-1]["rev_admissible"])
 
     def test_a_post_landing_pair_counts_in_its_sequence(self):
         # With the boundary released (a landing rev set and a clean tree) the same pair reads 1/5.

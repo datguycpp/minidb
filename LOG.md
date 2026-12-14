@@ -4835,3 +4835,32 @@ Nothing above the first entry was edited in the move.
   *One thing the landing commit still owes:* set `RULE_LANDING_REV` to its own hash and name that hash
   in LOG, and put the hold token in the emitting row's note — the three edits that convert the hold
   into the rule.
+
+- **The held state now has its own horizon sentence (`rule-not-frozen`), because the sentence it landed
+  in was false.** @research was right that the horizon had no word for it; the state it actually lands
+  in is **`measured-unjudged`**, not `instrument-unable` — a held pair's attempt records still carry
+  `values`, so `measured_by_row` counts them (measured = 1, not 0) and the measured-unjudged branch wins.
+  That sentence reads "a real measurement exists and the pair is **not complete**" — but the pair IS
+  complete (`pair_status: complete`); what is missing is the rule. Verified against a synthetic ledger
+  before the fix:
+  ```
+  night: measured-unjudged — a real measurement exists and the pair is not complete; ...
+  ```
+  *Fix, discard-only:* the pair line stamps **`hold: "rule-not-frozen"`** whenever either lock refuses
+  (`RULE_LANDING_REV is None` or `emission_refused`), `ambient_map.hold_rows(pair_record)` reads it, and
+  `row_horizon_outcome` returns before measured-unjudged:
+  ```
+  night: rule-not-frozen — the pair ran and is complete, recorded as evidence-only; the emission-
+  regression rule is not frozen, so no verdict can be emitted
+  ```
+  `baseline_attempts` prints `hold: rule-not-frozen — pair recorded as evidence-only` beside the
+  verdict line whenever a pair lands under the hold. Tests: `test_a_held_pair_reads_rule_not_frozen`
+  (horizon, from a temp ledger — not-complete and instrument-unable both absent),
+  `test_a_held_pair_stamps_rule_not_frozen_in_the_ledger` (writer side: `hold`, `rule_landing_rev: None`,
+  `rev_admissible: false`), and the spreads test now also asserts the print. Suite **723 OK
+  (1 skipped)**.
+  *Not done, and not needed for the horizon to tell the truth:* a `rule-not-frozen` **stop line** in the
+  watch log. The stop reason is what a watcher writes when it stands down; under the hold the watcher
+  does not stand down specially — the harness returns 0 with a recorded pair and the watcher's ordinary
+  spent-stop follows. The state lives on the pair line (stamped by the writer that knows it), which is
+  the same place `rev_admissible` and `rule_landing_rev` already live.
