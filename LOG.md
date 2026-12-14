@@ -5020,4 +5020,10 @@ Nothing above the first entry was edited in the move.
   its `pair_record` cannot be resolved (torn line, unresolvable path, a `pair_record` disagreeing with the
   pair lines' own stamps) that is NOT a pass: stamp **`audit: unavailable`** with the reason -- reusing
   the ledger-refusal vocabulary -- and treat it as `fail` for disposition, so "not performed" and
-  "passed" are never the same blank in the record.
+  "passed" are never the same blank in the record. **An audit never attempted is the remaining cell and
+  it is pinned as a loud-pending red, not a blank:** a verdict-shaped record without an `audit` stamp
+  reds `make verify` (`VerdictAuditStampPinTest`: every line in the live pair record with `verdict` in
+  `pass`/`miss` must carry `audit`). Green today because the ledger holds 1586 rows, all `verdict:
+  undecided`, 0 verdict-shaped; red the moment a verdict lands without its stamp, and green again when
+  the audit stamp does -- a sitting that dies mid-chain leaves a visibly unstamped verdict for the next
+  sitting to inherit instead of a record that looks complete.

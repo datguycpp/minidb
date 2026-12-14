@@ -578,6 +578,20 @@ class RuleBoundaryHoldTest(unittest.TestCase):
         self.assertFalse(baseline_attempts.emission_rule_frozen("gate3:d89f689+:0.72"))
 
 
+class VerdictAuditStampPinTest(unittest.TestCase):
+    """A verdict-shaped record without an audit stamp is a loud-pending red, not a blank that reads as pass."""
+
+    def test_every_verdict_shaped_record_carries_an_audit_stamp(self):
+        path = baseline_attempts.PAIR_RECORD
+        if not os.path.exists(path):
+            return
+        for number, entry in enumerate(ambient_map.load_pair_record(path), 1):
+            if entry.get("verdict") in ("pass", "miss"):
+                self.assertIn("audit", entry,
+                              "line %d: verdict-shaped record (verdict=%s) with no audit stamp"
+                              % (number, entry.get("verdict")))
+
+
 class FrozenEnginePinTest(unittest.TestCase):
     """Refusals are discard-only, so they can land before any capture: they admit nothing."""
 
