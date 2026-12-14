@@ -5027,3 +5027,20 @@ Nothing above the first entry was edited in the move.
   undecided`, 0 verdict-shaped; red the moment a verdict lands without its stamp, and green again when
   the audit stamp does -- a sitting that dies mid-chain leaves a visibly unstamped verdict for the next
   sitting to inherit instead of a record that looks complete.
+  **The audit obligation is per-verdict, jointly owed, and the pin is only its reminder** -- not "the
+  first genuine verdict": every verdict these rows receive the joint audit (@research's half: presence,
+  degenerate split, recomputable `r`; @qa's half: threshold = `r_crit` at that `n`, fire agreement under
+  `abs(r)`, ledger path against the pair lines' own `pair_record` stamps, ranges read beside the false).
+  **When one seat is absent:** either seat may complete both halves solo, stamped as a modifier on a full
+  outcome object (`solo_by: <seat>`) -- never a replacement for one; joint is the normal form; no third
+  seat stamps. A returning seat's first audit act is the **upgrade sweep**: every outstanding solo stamp
+  gets its missing half appended, each upgrade naming who signed what. The solo/joint ratio is countable
+  and a record dominated by solo stamps is itself a finding.
+  **The pin validates the stamp's SHAPE, not its presence** (`VerdictAuditStampPinTest`, tested against
+  temp ledgers): a verdict-shaped line carries an explicit `id` and an `audit` object with `outcome` in
+  `pass`/`fail`/`unavailable`, `fields_checked`, `discrepancy`, `halves`, optional `solo_by` naming the
+  seat. Verified: a scalar `audit: "solo, by research, both halves"` is red, an object missing a key is
+  red, a valid object is green. **Addressability for the upgrade:** verdict lines carry the explicit
+  `id` (assigned at write); upgrade lines are their own record type, `type: audit-upgrade` with
+  `upgrade_of: <id>`, and never carry a `verdict` field (else a grep for verdict-shaped lines counts one
+  audit twice). Upgrades append beside the stale line, never edit it.

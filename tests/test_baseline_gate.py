@@ -579,17 +579,35 @@ class RuleBoundaryHoldTest(unittest.TestCase):
 
 
 class VerdictAuditStampPinTest(unittest.TestCase):
-    """A verdict-shaped record without an audit stamp is a loud-pending red, not a blank that reads as pass."""
+    """A verdict-shaped record without a valid audit stamp is a loud-pending red, not a blank that reads as pass."""
+
+    AUDIT_KEYS = ("outcome", "fields_checked", "discrepancy", "halves")
 
     def test_every_verdict_shaped_record_carries_an_audit_stamp(self):
         path = baseline_attempts.PAIR_RECORD
         if not os.path.exists(path):
             return
         for number, entry in enumerate(ambient_map.load_pair_record(path), 1):
-            if entry.get("verdict") in ("pass", "miss"):
-                self.assertIn("audit", entry,
-                              "line %d: verdict-shaped record (verdict=%s) with no audit stamp"
-                              % (number, entry.get("verdict")))
+            if entry.get("type") == "audit-upgrade":
+                # Upgrades are their own record type: they must address a verdict line and must never
+                # carry a verdict of their own (a later grep for verdict-shaped lines would count
+                # one audit twice).
+                self.assertIn("upgrade_of", entry, "line %d: audit-upgrade with no upgrade_of" % number)
+                self.assertNotIn("verdict", entry, "line %d: audit-upgrade carrying a verdict field" % number)
+                continue
+            if entry.get("verdict") not in ("pass", "miss"):
+                continue
+            self.assertIn("id", entry, "line %d: verdict-shaped record with no id" % number)
+            stamp = entry.get("audit")
+            self.assertIsInstance(stamp, dict,
+                                  "line %d: verdict-shaped record with no audit stamp" % number)
+            for key in self.AUDIT_KEYS:
+                self.assertIn(key, stamp, "line %d: audit stamp missing %r" % (number, key))
+            self.assertIn(stamp["outcome"], ("pass", "fail", "unavailable"),
+                          "line %d: audit outcome %r" % (number, stamp["outcome"]))
+            if "solo_by" in stamp:
+                self.assertTrue(isinstance(stamp["solo_by"], str) and stamp["solo_by"],
+                                "line %d: solo_by must name the seat" % number)
 
 
 class FrozenEnginePinTest(unittest.TestCase):
