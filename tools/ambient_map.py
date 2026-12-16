@@ -1002,11 +1002,18 @@ def quarantine_events(path=DEFAULT_LOG):
 
 
 def quarantine_counts(path=DEFAULT_LOG):
-    """`quarantines: K, verified: J` -- markers stamped in the log and how many quarantine files
-    still hash to their stamped tail_sha256. A missing or drifted artifact counts as unverified:
-    the bytes are gone, no appended record restores them, and the count is the finding
-    (loud-pending, never a red)."""
+    """`quarantines: K, verified: J` -- markers stamped in the log and how many cuts verify on
+    BOTH sides: the moved tail still hashes to tail_sha256, and the last retained line
+    (`from_line - 1`) still sits at that position and still hashes to boundary_sha256 (a cut at
+    line 1 has no boundary line and passes). A missing or drifted artifact -- or an unpinned or
+    moved boundary -- counts as unverified: the bytes are gone, no appended record restores them,
+    and the count is the finding (loud-pending, never a red)."""
     events = quarantine_events(path)
+    try:
+        with open(path, "rb") as handle:
+            lines = handle.read().splitlines(keepends=True)
+    except OSError:
+        lines = []
     verified = 0
     for event in events:
         try:
@@ -1014,8 +1021,20 @@ def quarantine_counts(path=DEFAULT_LOG):
                 digest = hashlib.sha256(handle.read()).hexdigest()
         except OSError:
             continue
-        if digest == event.get("tail_sha256"):
-            verified += 1
+        if digest != event.get("tail_sha256"):
+            continue                      # the moved tail is missing or drifted
+        if "boundary_sha256" not in event:
+            continue                      # the cut was never pinned on the staying side
+        boundary = event["boundary_sha256"]
+        if boundary is not None:
+            position = event.get("from_line", 0) - 2   # last retained sample line (0-based)
+            if position < 0 or position >= len(lines):
+                continue
+            if hashlib.sha256(lines[position]).hexdigest() != boundary:
+                continue                  # the boundary line no longer sits there / no longer hashes
+        elif event.get("from_line") != 1:
+            continue                      # only a cut at line 1 legitimately has no boundary line
+        verified += 1
     return {"quarantines": len(events), "verified": verified}
 
 
@@ -1075,6 +1094,7 @@ def quarantine(path, from_line, by, force=False, interval=QUARANTINE_CADENCE, no
             return 3
     tail = b"".join(lines[from_line - 1:])
     digest = hashlib.sha256(tail).hexdigest()
+    boundary = hashlib.sha256(lines[from_line - 2]).hexdigest() if from_line > 1 else None
     stamp = time.strftime("%Y%m%dT%H%M%S", time.localtime(now))
     base = os.path.abspath(path)
     folder = os.path.dirname(base)
@@ -1099,14 +1119,14 @@ def quarantine(path, from_line, by, force=False, interval=QUARANTINE_CADENCE, no
         handle.flush()
         os.fsync(handle.fileno())
     marker = {"t": now, "event": "quarantine", "from_line": from_line, "to": target,
-              "tail_sha256": digest, "by": by}
+              "tail_sha256": digest, "boundary_sha256": boundary, "by": by}
     with open(path, "a") as handle:
         handle.write(json.dumps(marker) + "\n")
         handle.flush()
         os.fsync(handle.fileno())
     print("ambient_map quarantine: from-line %d -> %d line(s) kept; tail (%d byte(s)) moved to %s "
-          "tail_sha256=%s; marker stamped by=%s" % (from_line, from_line - 1, len(tail), target,
-                                                    digest, by))
+          "tail_sha256=%s; boundary_sha256=%s; marker stamped by=%s"
+          % (from_line, from_line - 1, len(tail), target, digest, boundary, by))
     print("ambient_map quarantine: re-run the ritual (--modes / horizon) — the refusal's absence "
           "is the confirmation.")
     return 0

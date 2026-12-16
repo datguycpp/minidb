@@ -521,6 +521,8 @@ class QuarantineTest(unittest.TestCase):
     def test_quarantine_moves_the_tail_keeps_the_hash_and_appends_a_marker(self):
         directory, path = self.torn_log(last_age=300)
         try:
+            retained = open(path, "rb").read().splitlines(keepends=True)
+            boundary_line = retained[2]
             self.assertEqual(ambient_map.quarantine(path, 4, by="qa"), 0)
             lines = open(path).read().splitlines()
             self.assertEqual(len(lines), 4)             # 3 samples + quarantine marker
@@ -529,6 +531,8 @@ class QuarantineTest(unittest.TestCase):
             self.assertEqual(marker["from_line"], 4)
             self.assertEqual(marker["by"], "qa")
             self.assertEqual(marker["tail_sha256"], hashlib.sha256(self.TORN).hexdigest())
+            self.assertEqual(marker["boundary_sha256"],
+                             hashlib.sha256(boundary_line).hexdigest())
             self.assertEqual(os.path.dirname(marker["to"]), directory)  # beside the log
             with open(marker["to"], "rb") as handle:
                 self.assertEqual(handle.read(), self.TORN)
@@ -618,5 +622,36 @@ class QuarantineTest(unittest.TestCase):
             finally:
                 ambient_map.DEFAULT_LOG = original
             self.assertIn("quarantines: 1, verified: 1", line)
+        finally:
+            shutil.rmtree(directory)
+
+    def test_an_off_by_one_or_tampered_boundary_counts_unverified(self):
+        # The cut is pinned on both sides: the moved tail by tail_sha256, the staying side by
+        # boundary_sha256 at position from_line - 1. A boundary that no longer hashes is a named
+        # finding (unverified), not a silent coverage gap.
+        directory, path = self.torn_log()
+        try:
+            ambient_map.quarantine(path, 4, by="qa")
+            self.assertEqual(ambient_map.quarantine_counts(path), {"quarantines": 1, "verified": 1})
+            lines = open(path).read().splitlines()
+            changed = json.loads(lines[2])
+            changed["load"] = 9.9
+            lines[2] = json.dumps(changed)
+            with open(path, "w") as handle:
+                handle.write("\n".join(lines) + "\n")
+            self.assertEqual(ambient_map.quarantine_counts(path), {"quarantines": 1, "verified": 0})
+        finally:
+            shutil.rmtree(directory)
+
+    def test_a_cut_at_line_one_has_no_boundary_line_and_still_verifies(self):
+        directory = tempfile.mkdtemp()
+        path = os.path.join(directory, "ambient.jsonl")
+        with open(path, "w") as handle:
+            handle.write('{"t": 1, "lo')       # torn line 1: nothing retained before the cut
+        try:
+            self.assertEqual(ambient_map.quarantine(path, 1, by="qa"), 0)
+            marker = ambient_map.quarantine_events(path)[0]
+            self.assertIsNone(marker["boundary_sha256"])
+            self.assertEqual(ambient_map.quarantine_counts(path), {"quarantines": 1, "verified": 1})
         finally:
             shutil.rmtree(directory)

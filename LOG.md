@@ -5188,6 +5188,19 @@ Nothing above the first entry was edited in the move.
   unverified, CLI path, verify line counts), harness torn test asserts the recipe names the tool.
   Live verify line shows `quarantines: 0, verified: 0`. Suite **750 OK (1 skipped)**;
   `make verify` PASS 5/5.
+  **The cut is pinned on both sides: `boundary_sha256`.** The marker pins the tail that moved
+  (`tail_sha256`) and now the last retained line the cut kept -- `boundary_sha256` = sha256 of the raw
+  line at `from_line - 1` (null only for a cut at line 1, which has no boundary line).
+  `quarantine_counts` verifies BOTH: the moved tail still hashes to `tail_sha256` **and** the line at
+  position `from_line - 1` in the current log still sits there and still hashes to `boundary_sha256`
+  (a marker with no `boundary_sha256` field at all -- unpinned -- counts unverified; a non-null
+  boundary at `from_line == 1` counts unverified). A `--from-line` one line too late therefore no
+  longer verifies silently: the extra retained line's hash mismatches and the count drops to
+  unverified -- a named finding, not a quiet gap in coverage. Tests: boundary stamped on
+  `quarantine_moves_the_tail...`, `test_an_off_by_one_or_tampered_boundary_counts_unverified`
+  (tampered retained line -> verified 0 while the tail still matches),
+  `test_a_cut_at_line_one_has_no_boundary_line_and_still_verifies`. Suite **752 OK (1 skipped)**;
+  `make verify` PASS 5/5.
   **Join integrity: orphans counted, digests bound.** `audit_chain_problems` now takes
   `ledger_rows(path)` = `[(entry, sha256(raw line bytes, newline stripped))]` -- the canonical digest is
   the stored bytes, never a re-serialisation (key order/separators/float format would hash a different
