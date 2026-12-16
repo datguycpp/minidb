@@ -781,3 +781,75 @@ class FrozenEnginePinTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SupervisedDischargeTest(unittest.TestCase):
+    """The supervised discharge is stamped at origin on the pair line, counted, never a red:
+    provenance of the 11-25 stop-the-line, addressable by the sitting record, no admissibility effect."""
+
+    def setUp(self):
+        self.now = time.time()
+        self.paths = []
+        handle = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False)
+        handle.close()
+        self.paths.append(handle.name)
+        self._pair = baseline_attempts.PAIR_RECORD
+        self._ambient = baseline_attempts.AMBIENT
+        self._log = baseline_attempts.LOG
+        baseline_attempts.PAIR_RECORD = handle.name
+
+    def tearDown(self):
+        baseline_attempts.PAIR_RECORD = self._pair
+        baseline_attempts.AMBIENT = self._ambient
+        baseline_attempts.LOG = self._log
+        for path in self.paths:
+            if os.path.exists(path):
+                os.unlink(path)
+
+    def run_harness(self, extra):
+        handle = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False)
+        for index in range(60):
+            handle.write(json.dumps({"t": self.now - 300 + index * 5, "load": 0.35}) + "\n")
+        handle.close()
+        self.paths.append(handle.name)
+        baseline_attempts.AMBIENT, baseline_attempts.LOG = handle.name, os.devnull
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = baseline_attempts.main(["--simulate", "0", "--no-wait",
+                                           "--comparator", "gate3:d89f689+:0.38"] + extra)
+        return code, buffer.getvalue()
+
+    def last_pair(self):
+        with open(baseline_attempts.PAIR_RECORD) as handle:
+            return json.loads(handle.readlines()[-1])
+
+    def test_the_supervised_discharge_stamp_rides_the_invocation_onto_the_pair_line(self):
+        code, output = self.run_harness(["--supervised-discharge", "qa"])
+        self.assertEqual(code, 0)
+        self.assertIn("supervised-discharge: seat=qa", output)
+        entry = self.last_pair()
+        self.assertEqual(entry["supervised_discharge"], "qa")
+        self.assertEqual(entry["supervised_discharge_t"], entry["t"])
+        self.assertFalse(entry["rev_admissible"])      # provenance only; the emission stamp is final
+        self.assertEqual(entry["hold"], "rule-not-frozen")
+        self.assertEqual(ambient_map.discharge_count(baseline_attempts.PAIR_RECORD), 1)
+
+    def test_an_unstamped_pair_is_not_a_discharge_and_the_count_is_zero(self):
+        code, _output = self.run_harness([])
+        self.assertEqual(code, 0)
+        entry = self.last_pair()
+        self.assertIsNone(entry["supervised_discharge"])
+        self.assertIsNone(entry["supervised_discharge_t"])
+        self.assertEqual(ambient_map.discharge_count(baseline_attempts.PAIR_RECORD), 0)
+
+    def test_the_flag_without_a_seat_refuses(self):
+        code, output = self.run_harness(["--supervised-discharge"])
+        self.assertEqual(code, 2)
+        self.assertIn("--supervised-discharge takes a seat name", output)
+
+    def test_the_verify_line_counts_discharges(self):
+        import verify
+        self.assertEqual(verify.discharge_line(), "  discharge  discharge: 0")
+        code, _output = self.run_harness(["--supervised-discharge", "security"])
+        self.assertEqual(code, 0)
+        self.assertEqual(verify.discharge_line(), "  discharge  discharge: 1")

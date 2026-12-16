@@ -5218,7 +5218,15 @@ Nothing above the first entry was edited in the move.
   `comparators.py` and the flip is a human commit (a path that reads neither `RULE_LANDING_REV` nor the
   token), so the order is linear and every step's authority is already landed:
   1. **Supervised discharge** -- one supervised one-shot real capture against a pending row inside an
-     open band, watched by the room, exits 0. Under the hold the pair line carries `hold:
+     open band, watched by the room, exits 0. The sitting's one-shot invocation carries the flag
+     `--supervised-discharge <seat>` on `tools/baseline_attempts.py` (the CLI is the sitting's origin;
+     a hand edit into the append-only ledger is not a path), and the harness writes it onto the pair
+     line mechanically: `supervised_discharge` (the seat) + `supervised_discharge_t` (the line's own
+     `t`). That is the addressable artifact the sitting's LOG entry cites by `id`. `make verify`
+     prints `discharge  discharge: N` (`ambient_map.discharge_count` = pair lines carrying the stamp)
+     -- a count, never a red: 0 is honest until the sitting runs; a failed attempt writes no pair line
+     and costs its attempt, so the count stays honest with one marker for the capture that exited 0.
+     Under the hold the pair line carries `hold:
      rule-not-frozen` and is stamped `rev_admissible: false` at emission, and the emission stamp is
      final (audit-time ancestry corroborates, never re-admits): the discharge pair is **evidence-only
      forever** -- never counted toward the five, not after the boundary lands, not by later ruling,
@@ -5243,11 +5251,21 @@ Nothing above the first entry was edited in the move.
      flip commits name the live identities -> `deploy/` ExecStart updated to them -> `make pair-units`
      -> drift check clean (`tests/test_units.py`, installed == deploy byte-for-byte) -> then Steven's
      `systemctl --user enable --now minidb-pair-night.service minidb-pair-afternoon.service`. The
-     re-arm is Steven's decision; the room requests, it does not start.
+     re-arm is Steven's decision; the room requests, it does not start. **Precondition: the re-arm
+     request is issued only when the discharge count reads exactly 1** (`make verify` prints
+     `discharge  discharge: N`), and the sitting LOG entry cites the stamped pair's `id`.
   5. **Pairs** -- five admissible pairs per row (night band [0.08, 0.68], day [0.42, 1.02]), 90s
      inter-leg gap, reset on discard, 5-min exit <= 1.02 on both legs -> verdict sentence (condition
      2) -> LOG entry with the frozen-leg stamp (condition 3). Budget-exhausted leaves gate 3 honestly
      undecided.
+  **Supervised-discharge stamp: origin CLI -> pair line -> counted, no red.** `tools/baseline_attempts.py`
+  accepts `--supervised-discharge <seat>` (or `=` form; missing/empty seat refuses exit 2) and writes
+  `supervised_discharge` + `supervised_discharge_t` (the line's own `t`) onto the pair line mechanically
+  -- never a hand edit. `ambient_map.discharge_count(path)` counts stamped pair lines; `verify.py`
+  prints `  discharge  discharge: N` after the quarantine line (count, never a red; live 0). Tests:
+  `SupervisedDischargeTest` (stamp on pair line with seat/t equal/rev_admissible False/hold set/count 1;
+  unstamped pair counts 0; flag without seat refuses 2; verify line 0 -> 1). Suite **758 OK
+  (1 skipped)**; `make verify` PASS 5/5 (discharge: 0 live).
   **Join integrity: orphans counted, digests bound.** `audit_chain_problems` now takes
   `ledger_rows(path)` = `[(entry, sha256(raw line bytes, newline stripped))]` -- the canonical digest is
   the stored bytes, never a re-serialisation (key order/separators/float format would hash a different

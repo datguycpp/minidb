@@ -148,6 +148,19 @@ def quarantine_line():
         return "  quarantine  UNREADABLE (%s)" % error
 
 
+def discharge_line():
+    """`discharge: N` -- pair lines carrying the supervised-discharge stamp. A count, never a red:
+    0 is honest until the sitting runs; the re-arm request is issued only when it reads exactly 1."""
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import ambient_map
+        import baseline_attempts
+        count = ambient_map.discharge_count(baseline_attempts.PAIR_RECORD)
+        return "  discharge  discharge: %d" % count
+    except Exception as error:
+        return "  discharge  UNREADABLE (%s)" % error
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--iterations", type=int, default=100,
@@ -190,6 +203,7 @@ def main():
               % (name, status, result["counts"][:52], result["seconds"]))
     print(audit_line())
     print(quarantine_line())
+    print(discharge_line())
     print("-" * 78)
     print("  RESULT: %s  (%d/%d stages)%s"
           % ("PASS" if not failed else "FAIL", passed, len(results),

@@ -676,11 +676,16 @@ def run_attempt(number, comparator, sidecar=None, leg="baseline"):
 def _main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     simulate, no_wait, comparator, subject_comparator = None, False, None, None
+    supervised_discharge = None
     wait_cap = 3600
     global LOG, AMBIENT
     for index, arg in enumerate(argv):
         if arg == "--simulate" and index + 1 < len(argv):
             simulate = [int(part) for part in argv[index + 1].split(",")]
+        elif arg == "--supervised-discharge":
+            supervised_discharge = argv[index + 1].strip() if index + 1 < len(argv) else ""
+        elif arg.startswith("--supervised-discharge="):
+            supervised_discharge = arg.split("=", 1)[1].strip()
         elif arg == "--no-wait":
             no_wait = True
         elif arg == "--wait-cap" and index + 1 < len(argv):
@@ -696,6 +701,10 @@ def _main(argv=None):
     if comparator is None and simulate is None:
         print("baseline_attempts: --comparator is required (e.g. gate3:d89f689+:2.33) — the capture refuses "
               "to measure against a typed number")
+        return 2
+    if supervised_discharge is not None and not supervised_discharge:
+        print("baseline_attempts: --supervised-discharge takes a seat name "
+              "(--supervised-discharge <seat>) — the stamp names who sat the supervised capture")
         return 2
 
     base, tolerance, row_state = row_gate(comparator) if comparator else (BASELINE_DELTA * 2.33, 1.0, "none")
@@ -982,11 +991,21 @@ def _main(argv=None):
     # identity is the captured one (0.41 here, not 0.38), so a stop gate keyed on the verdict identity would
     # never match the pending row a watcher polls and would never fire -- a gate present in code and dead in
     # effect, the unanchored-regex class under another name.
+    if supervised_discharge:
+        print("supervised-discharge: seat=%s — stamped on the pair line (provenance naming who sat the "
+              "11-25 stop-the-line discharge; the pair stays evidence-only: the emission stamp is final "
+              "and this holds no admissibility)." % supervised_discharge)
     try:
+        stamp = time.time()
         with open(PAIR_RECORD, "a") as handle:
             handle.write(json.dumps({
                 "id": uuid.uuid4().hex,          # explicit address: audits and upgrades join on this
-                "t": time.time(), "rev": revision(), "launch_row": comparator,
+                "t": stamp, "rev": revision(), "launch_row": comparator,
+                # Provenance of the supervised sitting: the CLI flag rides the invocation to here,
+                # never a hand edit; the seat and the line's own t name the artifact that discharged
+                # the 11-25 stop-the-line. No admissibility effect (the stamp above is final).
+                "supervised_discharge": supervised_discharge,
+                "supervised_discharge_t": (stamp if supervised_discharge else None),
                 "live_identity": ("gate3:d89f689+:%.2f" % captured_pre) if captured_pre else None,
                 "mode_label": verdict["mode_label"], "verdict": verdict.get("status"),
                 "pair_status": pair_status, "pair_verdict": pair_verdict, "ratio": ratio,

@@ -690,6 +690,19 @@ def load_pair_record(path):
     return load_jsonl(path, "pair record")
 
 
+def discharge_count(path=None):
+    """How many pair lines carry the supervised-discharge stamp -- the addressable answer to the
+    11-25 stop-the-line ("one supervised real capture against a pending row exits 0 end to end").
+
+    A count, never a red: 0 is honest until the sitting runs; the re-arm request is issued only when
+    the count reads exactly 1; the stamp names the artifact (`supervised_discharge` seat,
+    `supervised_discharge_t` timestamp) and has no admissibility effect -- the emission stamp is
+    final, so the discharge pair stays evidence-only forever.
+    """
+    records = load_pair_record(PAIR_RECORD if path is None else path)
+    return sum(1 for item in records if item.get("supervised_discharge"))
+
+
 def completed_pairs(pair_record):
     """Identities whose pair is complete with a real verdict -- presence beats any later absence."""
     done = {}
