@@ -5126,6 +5126,24 @@ Nothing above the first entry was edited in the move.
   `forwards=1` in the second. Live print checked: `night: windows-observed-instrument-unable
   (comparator-pending) — yes_windows=0 forwards=1 measured=0: the watcher stopped on a recorded stop`.
   Suite **739 OK (1 skipped)**; `make verify` PASS 5/5.
+  **The stop-selection rule is registered, the stop shape is a list, and the enumeration is total.**
+  `stop_reasons` (the dict that kept one reason per row by silent overwrite) is replaced by
+  `stop_entries(watch_log)` -> `{row: [{"reason", "t", "t_end"}, ...]}` in log order; `last_stop(stops,
+  key)` is the explicit last-stop accessor; `measured_windows(attempt_log)` gives per-row series windows
+  from attempt records that carry values; `causal_stop_reasons(windows, stops)` names the stops whose
+  `t..t_end` overlaps a series window (several causal stops are ALL named, in log order).
+  `row_horizon_outcome(..., stops, held, measured_windows)` registers the selection per branch:
+  forwards branches -> last stop names the cause; measured-unjudged -> only window-overlapping stops
+  (`measured-unjudged (<reason>)`), a stop from another night leaves the prose untagged (recency is not
+  causality); verdict-done, held and attribution-incomplete -> no tag (those sentences name their own
+  state; their stops are history). Standing check is now total: 20 reasons (17 generated tags + 3 seam
+  catches) x 7 shapes = 140 cases (zero-forward, forwards-positive, measured-causal, measured-coincident,
+  attribution-incomplete, verdict-done, held), each asserting the substring and whether the tag may
+  appear; the three decided cells are written assertions. `test_stop_selection_rule_is_registered_per_branch`
+  pins multi-stop: last-wins on forwards; causal-only on measured (old coincident stop not named); two
+  causal stops -> `measured-unjudged (ledger-refused, comparator-pending)` (all named, no silent tie-break).
+  Live `--modes` unchanged: both rows `measured-unjudged` untagged (no causal stop in the live log).
+  Suite **740 OK (1 skipped)**.
   **Join integrity: orphans counted, digests bound.** `audit_chain_problems` now takes
   `ledger_rows(path)` = `[(entry, sha256(raw line bytes, newline stripped))]` -- the canonical digest is
   the stored bytes, never a re-serialisation (key order/separators/float format would hash a different

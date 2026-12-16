@@ -226,36 +226,121 @@ class HorizonOutcomeSetTest(unittest.TestCase):
             shutil.rmtree(directory)
 
     def test_every_refusal_tag_reaches_the_horizon_sentence(self):
-        # Standing check, domain GENERATED not curated: walk the AST of exit 6's three writers for
-        # literal refuse("tag", ...) call sites (a missing file, non-literal tag or empty domain
-        # raises inside the helper), then assert every tag reaches the horizon sentence from a temp
-        # watch log. No tag may collapse into a number or an absence label.
+        # Standing check, total over branches x reasons x log shapes. Domain GENERATED not curated:
+        # walk the AST of exit 6's three writers for literal refuse("tag", ...) call sites (a
+        # missing file, non-literal tag or empty domain raises inside the helper), then for every
+        # one of the 20 reasons (17 tags + 3 seam catches) build every reachable state shape and
+        # assert what its sentence must carry:
+        #   zero-forward / forwards-positive: the tag names the cause (last stop);
+        #   measured-unjudged causal: tagged when the stop window holds the measured series;
+        #   measured-unjudged coincident: prose only (recency is not causality);
+        #   attribution-incomplete, verdict-done, held: decided cells -- no tag belongs there.
         import baseline_attempts
         domain = baseline_attempts.refusal_tag_domain()
         self.assertGreater(len(domain), 5)
         row_id = "gate3:d89f689+:0.38"
-        # Both log shapes the producer can reach: zero forwards (stood down before spending a
-        # window) and forwards-positive (a stop mid-run: comparator refusals during the measured
-        # run, emission refusals after pairs are spent). The tag must name the cause in both.
-        shapes = (
-            ("zero-forward", [{"row": row_id, "action": "stop", "reason": "TAG"}]),
-            ("forwards-positive", [{"row": row_id, "action": "launch"},
-                                   {"row": row_id, "action": "stop", "reason": "TAG"}]),
-        )
-        for tag in sorted(domain | set(baseline_attempts.REFUSAL_SEAM_CATCHES)):
-            for shape, template in shapes:
-                watch = [dict(entry, **({"reason": tag} if entry.get("reason") == "TAG" else {}))
-                         for entry in template]
-                directory, paths = self.build(self.fresh_ambient(), watch, [])
+        now = time.time()
+
+        def stop(tag, start=None, end=None):
+            return {"row": row_id, "action": "stop", "reason": tag,
+                    "t": (now - 60) if start is None else start,
+                    "t_end": now if end is None else end}
+
+        def series(when, identity=True):
+            entry = {"values": [1.0, 1.1], "t_start": when - 30, "t_end": when}
+            if identity:
+                entry["comparator"] = row_id
+            return entry
+
+        reasons = sorted(domain | set(baseline_attempts.REFUSAL_SEAM_CATCHES))
+        self.assertEqual(len(reasons), 20)
+        for tag in reasons:
+            cases = (
+                # zero-forward: the tag names the stand-down
+                ("zero-forward", [stop(tag)], [], (), "windows-observed-instrument-unable (%s)" % tag, True),
+                # forwards-positive: the tag names the cause mid-run
+                ("forwards-positive", [{"row": row_id, "action": "launch"}, stop(tag)], [], (),
+                 "windows-observed-instrument-unable (%s)" % tag, True),
+                # measured-unjudged, causal: the series sits inside the stop's invocation window
+                ("measured-causal", [stop(tag)], [series(now - 30)], (),
+                 "measured-unjudged (%s)" % tag, True),
+                # measured-unjudged, coincident: stop from another night -> prose, no tag
+                ("measured-coincident", [stop(tag, now - 7200, now - 7100)], [series(now - 30)], (),
+                 "measured-unjudged", False),
+                # attribution-incomplete: decided cell -- it names its own cause, no tag
+                ("attribution-incomplete", [stop(tag)], [series(now - 30, identity=False)], (),
+                 "attribution-incomplete", False),
+                # verdict-done: stops are history, no tag
+                ("verdict-done", [stop(tag)], [],
+                 ({"launch_row": row_id, "pair_status": "complete", "verdict": "pass"},),
+                 "pair complete, verdict=pass", False),
+                # held: the sentence names rule-not-frozen itself, no tag
+                ("held", [stop(tag)], [], ({"launch_row": row_id, "hold": "rule-not-frozen"},),
+                 "rule-not-frozen", False),
+            )
+            for shape, watch, attempts, pairs, expected, tagged in cases:
+                directory, paths = self.build(self.fresh_ambient(), watch, attempts, pairs)
                 try:
                     night = [line for line in self.horizon(paths)["per_row_outcomes"]
                              if line.startswith("night")][0]
-                    self.assertIn("windows-observed-instrument-unable (%s)" % tag, night,
-                                  "tag %s not printed by the horizon in the %s shape" % (tag, shape))
-                    if shape == "forwards-positive":
-                        self.assertIn("forwards=1", night)
+                    self.assertIn(expected, night, "%s / %s: expected %r in %r"
+                                  % (tag, shape, expected, night))
+                    if tagged:
+                        self.assertIn("(%s)" % tag, night)
+                    else:
+                        self.assertNotIn("(%s)" % tag, night,
+                                         "%s / %s: the tag must not name the cause" % (tag, shape))
                 finally:
                     shutil.rmtree(directory)
+
+    def test_stop_selection_rule_is_registered_per_branch(self):
+        # Multi-stop shapes: the watch log is append-only, so a row accumulates stops across nights.
+        row_id = "gate3:d89f689+:0.38"
+        now = time.time()
+
+        def stop(reason, start, end):
+            return {"row": row_id, "action": "stop", "reason": reason, "t": start, "t_end": end}
+
+        # forwards-positive: the LAST stop names the cause (the stop is the state)
+        watch = [{"row": row_id, "action": "launch"},
+                 stop("frozen-worktree-absent", now - 300, now - 290),
+                 stop("comparator-pending", now - 200, now - 190)]
+        directory, paths = self.build(self.fresh_ambient(), watch, [])
+        try:
+            night = [line for line in self.horizon(paths)["per_row_outcomes"]
+                     if line.startswith("night")][0]
+            self.assertIn("windows-observed-instrument-unable (comparator-pending)", night)
+            self.assertNotIn("frozen-worktree-absent", night)
+        finally:
+            shutil.rmtree(directory)
+
+        # measured-unjudged: an old coincident stop beside the causal one -- only the causal is named
+        watch = [{"row": row_id, "action": "launch"},
+                 stop("frozen-worktree-absent", now - 7200, now - 7100),
+                 stop("ledger-refused", now - 60, now)]
+        attempts = [{"comparator": row_id, "values": [1.0, 1.1],
+                     "t_start": now - 90, "t_end": now - 30}]
+        directory, paths = self.build(self.fresh_ambient(), watch, attempts)
+        try:
+            night = [line for line in self.horizon(paths)["per_row_outcomes"]
+                     if line.startswith("night")][0]
+            self.assertIn("measured-unjudged (ledger-refused)", night)
+            self.assertNotIn("frozen-worktree-absent", night)
+        finally:
+            shutil.rmtree(directory)
+
+        # two stops whose windows both contain the measured series: several causal stops are ALL
+        # named, in log order -- no silent tie-break
+        watch = [{"row": row_id, "action": "launch"},
+                 stop("ledger-refused", now - 100, now - 20),
+                 stop("comparator-pending", now - 90, now - 10)]
+        directory, paths = self.build(self.fresh_ambient(), watch, attempts)
+        try:
+            night = [line for line in self.horizon(paths)["per_row_outcomes"]
+                     if line.startswith("night")][0]
+            self.assertIn("measured-unjudged (ledger-refused, comparator-pending)", night)
+        finally:
+            shutil.rmtree(directory)
 
     def test_forwards_without_measurement_reads_instrument_unable(self):
         watch = [{"row": "gate3:d89f689+:0.38", "action": "launch"},

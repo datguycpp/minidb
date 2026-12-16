@@ -703,13 +703,13 @@ def completed_pairs(pair_record):
     return done
 
 
-def stop_reasons(watch_log=WATCH_LOG):
-    """The last recorded stop per row: {launch_row: reason}, from the watch log's own stop lines.
+def stop_entries(watch_log=WATCH_LOG):
+    """Every recorded stop per row, in log order: {launch_row: [{"reason", "t", "t_end"}, ...]}.
 
-    Every stop already stamps a reason (`instrument-refused`, `unexpected-exit-N`, `ledger-refused`),
-    and the stop line exists so a reader can tell *why* a watcher stood down. The horizon needs it
-    for the same reason the stop line was added: a recorded stand-down with zero forwards is not the
-    same state as a watcher that never launched, and both sit in the zero-forward branch.
+    The watch log is append-only across nights, so a row can accumulate several distinct tagged
+    stops. A per-row dict of reasons would keep one reason and destroy every other stop's time --
+    forcing "last wins" by accident and making the causal-window rule unimplementable. The list
+    keeps each stop's own `t`/`t_end`; a branch that wants the last stop asks for it explicitly.
     """
     stops = {}
     if not watch_log or not os.path.exists(watch_log):
@@ -724,8 +724,64 @@ def stop_reasons(watch_log=WATCH_LOG):
             except ValueError:
                 continue        # the watch log is a report input, not the verdict ledger
             if entry.get("action") == "stop":
-                stops[entry.get("row", UNATTRIBUTED)] = entry.get("reason") or "unspecified"
+                row = entry.get("row", UNATTRIBUTED)
+                stops.setdefault(row, []).append({
+                    "reason": entry.get("reason") or "unspecified",
+                    "t": entry.get("t"),
+                    "t_end": entry.get("t_end"),
+                })
     return stops
+
+
+def last_stop(stops, key):
+    """The last recorded stop for a row (file order is time order) or None."""
+    entries = (stops or {}).get(key) or []
+    return entries[-1] if entries else None
+
+
+def causal_stop_reasons(windows, stops):
+    """Reasons of the stops whose invocation window overlaps this row's measured series.
+
+    A stop is causal for the measured-unjudged state iff the row's measured series includes entries
+    inside that stop's invocation window (`t`..`t_end`). A stop from another night leaves the state
+    untagged -- recency is not causality. Several causal stops are all named, in log order.
+    """
+    reasons = []
+    for stop in stops or []:
+        start, end = stop.get("t"), stop.get("t_end")
+        if start is None:
+            continue
+        end = end if end is not None else start
+        for series_start, series_end in windows or []:
+            if series_start is None or series_end is None:
+                continue
+            if series_start <= end and start <= series_end:
+                reasons.append(stop["reason"])
+                break
+    return reasons
+
+
+def measured_windows(attempt_log=ATTEMPT_LOG):
+    """Per-row windows of measured series: {row: [(t_start, t_end), ...]} from attempt records that
+    carry values. Read against a stop's invocation window by `causal_stop_reasons`."""
+    windows = {}
+    if not os.path.exists(attempt_log):
+        return windows
+    with open(attempt_log) as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if entry.get("values"):
+                key = attempt_identity(entry)
+                start = entry.get("t_start", entry.get("t"))
+                end = entry.get("t_end", entry.get("t"))
+                windows.setdefault(key, []).append((start, end))
+    return windows
 
 
 def hold_rows(pair_record):
@@ -743,7 +799,8 @@ def hold_rows(pair_record):
     return held
 
 
-def row_horizon_outcome(row, forwards, measured_by_row, done, live, stops=None, held=None):
+def row_horizon_outcome(row, forwards, measured_by_row, done, live, stops=None, held=None,
+                        measured_windows=None):
     """One sentence for one row, from that row's own status.
 
     A recorded verdict is checked FIRST: a complete pair at 16:00 followed by a dead sampler at 23:59 must
@@ -757,6 +814,15 @@ def row_horizon_outcome(row, forwards, measured_by_row, done, live, stops=None, 
     recorded stop (the stop line carries the reason) or never ran at all; filing both under "no
     schedulable window observed" was the third instance of a producer growing a state the sentence
     reader filed under the old absence label — and it contradicted its own count on the same line.
+
+    Registered stop-selection rule, per branch (each is asserted by a case in the standing check):
+      - forwards branches (zero/positive): the LAST recorded stop for the row names the cause -- the
+        stop is the state;
+      - measured-unjudged: causal only when the stop's invocation window (`t`..`t_end`) overlaps the
+        row's measured series in the attempt log -- a stop from another night is not the reason the
+        judgment never happened and leaves the sentence untagged;
+      - verdict-done / held / attribution-incomplete: no tag -- those sentences name their own state
+        (a completed pair, rule-not-frozen, the unattributed series), and stops there are history.
     """
     key = row["identity"]
     forwards_here = forwards.get(key, 0)
@@ -765,9 +831,15 @@ def row_horizon_outcome(row, forwards, measured_by_row, done, live, stops=None, 
     if key in done:
         return "%s: pair complete, verdict=%s (mode-labelled) — no horizon sentence owed" % (label, done[key])
     if key in (held or ()):
-        return ("%s: rule-not-frozen — the pair ran and is complete, recorded as evidence-only; the "
-                "emission-regression rule is not frozen, so no verdict can be emitted" % label)
+        return (("%s: rule-not-frozen — the pair ran and is complete, recorded as evidence-only; the "
+                 "emission-regression rule is not frozen, so no verdict can be emitted") % label)
     if measured_here:
+        causes = causal_stop_reasons((measured_windows or {}).get(key), (stops or {}).get(key))
+        if causes:
+            return ("%s: %s (%s) — a real measurement exists and the pair is not complete; the baseline "
+                    "carries past the horizon as the row's captured load (half-pair rule) and the "
+                    "subject question carries with it"
+                    % (label, OUTCOME_MEASURED_UNJUDGED, ", ".join(causes)))
         return ("%s: %s — a real measurement exists and the pair is not complete; the baseline carries past "
                 "the horizon as the row's captured load (half-pair rule) and the subject question carries "
                 "with it" % (label, OUTCOME_MEASURED_UNJUDGED))
@@ -780,19 +852,19 @@ def row_horizon_outcome(row, forwards, measured_by_row, done, live, stops=None, 
     if forwards_here:
         # A stop recorded after forwards is the same named cause as the zero-forward branch: the
         # capture's comparator refusals and the harness's emission refusals happen mid-run, so the
-        # tag must reach the sentence here too, not only when forwards == 0.
-        reason = (stops or {}).get(key)
-        if reason:
+        # tag must reach the sentence here too, not only when forwards == 0. Last stop names it.
+        stop = last_stop(stops, key)
+        if stop:
             return ("%s: %s (%s) — yes_windows=%d forwards=%d measured=0: the watcher stopped on a "
-                    "recorded stop" % (label, OUTCOME_INSTRUMENT_UNABLE, reason, row["yes_runs"],
+                    "recorded stop" % (label, OUTCOME_INSTRUMENT_UNABLE, stop["reason"], row["yes_runs"],
                                        forwards_here))
         return ("%s: %s — yes_windows=%d forwards=%d measured=0"
                 % (label, OUTCOME_INSTRUMENT_UNABLE, row["yes_runs"], forwards_here))
     if row["yes_runs"] > 0:
-        reason = (stops or {}).get(key)
-        if reason:
+        stop = last_stop(stops, key)
+        if stop:
             return ("%s: %s (%s) — yes_windows=%d forwards=0 measured=0: the watcher stood down on a "
-                    "recorded stop" % (label, OUTCOME_INSTRUMENT_UNABLE, reason, row["yes_runs"]))
+                    "recorded stop" % (label, OUTCOME_INSTRUMENT_UNABLE, stop["reason"], row["yes_runs"]))
         return ("%s: windows-observed-not-launched — yes_windows=%d forwards=0 measured=0 and no stop "
                 "recorded: the watcher did not run" % (label, row["yes_runs"]))
     return "%s: no schedulable window observed (%d candidate window(s) at 0 forwards)" % (label, row["yes_runs"])
@@ -832,10 +904,11 @@ def horizon_status(path, now=None, end=None, watch_log=WATCH_LOG, attempt_log=AT
     if days_left <= 0:
         forwards, _measured_total, returned, measured_by_row = forward_counts(watch_log, attempt_log)
         done = completed_pairs(pair_record)
-        stops = stop_reasons(watch_log)
+        stops = stop_entries(watch_log)
+        windows = measured_windows(attempt_log)
         held = hold_rows(pair_record)
         result["per_row_outcomes"] = [row_horizon_outcome(row, forwards, measured_by_row, done, live,
-                                                          stops, held)
+                                                          stops, held, windows)
                                       for row in result["rows"]]
         result["per_row"] = ["%s: %s" % (row["label"],
                                          "never reached yes (0 candidate windows)"
