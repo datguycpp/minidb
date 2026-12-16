@@ -590,37 +590,71 @@ class VerdictAuditStampPinTest(unittest.TestCase):
         path = baseline_attempts.PAIR_RECORD
         if not os.path.exists(path):
             return
-        problems = baseline_attempts.audit_chain_problems(ambient_map.load_pair_record(path))
+        problems = baseline_attempts.audit_chain_problems(baseline_attempts.ledger_rows(path))
         self.assertEqual(problems, [], "\n".join(problems))
+
+    def _write_verdict(self, path, verdict_id="v-1"):
+        with open(path, "w") as handle:
+            handle.write(json.dumps({"id": verdict_id, "verdict": "pass", "launch_row": "r"}) + "\n")
+        return baseline_attempts.verdict_digest(path, verdict_id)
 
     def test_the_audit_writer_produces_a_chain_the_pin_accepts(self):
         # Drive the real path: verdict line with an id, record_audit() appends, the pin reads green.
         directory = tempfile.mkdtemp()
         path = os.path.join(directory, "pairs.jsonl")
-        with open(path, "w") as handle:
-            handle.write(json.dumps({"id": "v-1", "verdict": "pass", "launch_row": "r"}) + "\n")
+        digest = self._write_verdict(path)
         self.assertTrue(baseline_attempts.audit_chain_problems(
-            ambient_map.load_pair_record(path)))                     # no audit joined -> red
-        baseline_attempts.record_audit(path, "v-1", "pass", ["n", "r"], None, ["qa", "research"])
+            baseline_attempts.ledger_rows(path)))                     # no audit joined -> red
+        baseline_attempts.record_audit(path, "v-1", "pass", ["n", "r"], None, ["qa", "research"], digest)
         self.assertEqual(baseline_attempts.audit_chain_problems(
-            ambient_map.load_pair_record(path)), [])
-        baseline_attempts.record_audit(path, "v-1", "pass", ["n", "r"], None, ["research"],
+            baseline_attempts.ledger_rows(path)), [])
+        baseline_attempts.record_audit(path, "v-1", "pass", ["n", "r"], None, ["research"], digest,
                                        solo_by="qa", upgrade=True)
         self.assertEqual(baseline_attempts.audit_chain_problems(
-            ambient_map.load_pair_record(path)), [])
+            baseline_attempts.ledger_rows(path)), [])
+
+    def test_a_digest_from_another_verdict_reds_with_both_digests_printed(self):
+        # A hand-copied audit_of that lands on the wrong verdict: the digest binds content to referent.
+        directory = tempfile.mkdtemp()
+        path = os.path.join(directory, "pairs.jsonl")
+        digest_a = self._write_verdict(path, "v-a")
+        with open(path, "a") as handle:
+            handle.write(json.dumps({"id": "v-b", "verdict": "pass", "launch_row": "r"}) + "\n")
+        # audit claims to be about v-b but carries v-a's digest (the copy-paste)
+        baseline_attempts.record_audit(path, "v-a", "pass", ["n"], None, ["qa"], digest_a)
+        baseline_attempts.record_audit(path, "v-b", "pass", ["n"], None, ["qa"], digest_a)
+        problems = baseline_attempts.audit_chain_problems(baseline_attempts.ledger_rows(path))
+        matched = [p for p in problems if "audited_digest mismatch" in p and "audit_of v-b" in p]
+        self.assertTrue(matched, problems)
+        self.assertIn("expected: " + baseline_attempts.verdict_digest(path, "v-b"), matched[0])
+        self.assertIn("stamped: " + digest_a, matched[0])
+
+    def test_an_orphaned_audit_is_counted_not_redded(self):
+        directory = tempfile.mkdtemp()
+        path = os.path.join(directory, "pairs.jsonl")
+        digest = self._write_verdict(path)
+        baseline_attempts.record_audit(path, "v-1", "pass", ["n"], None, ["qa"], digest)
+        baseline_attempts.record_audit(path, "v-typo", "pass", ["n"], None, ["qa"], digest)
+        entries = [entry for entry, _digest in baseline_attempts.ledger_rows(path)]
+        self.assertEqual(baseline_attempts.audit_chain_problems(baseline_attempts.ledger_rows(path)), [])
+        counts = baseline_attempts.audit_counts(entries)
+        self.assertEqual(counts["orphans"], 1)
+        self.assertEqual(counts["verdicts"], 1)
 
     def test_a_solo_stamp_flags_upgrade_owed_and_a_later_record_clears_it(self):
         directory = tempfile.mkdtemp()
         path = os.path.join(directory, "pairs.jsonl")
-        with open(path, "w") as handle:
-            handle.write(json.dumps({"id": "v-1", "verdict": "pass", "launch_row": "r"}) + "\n")
-        baseline_attempts.record_audit(path, "v-1", "pass", ["n", "r"], None, ["qa"], solo_by="qa")
-        self.assertEqual(baseline_attempts.audit_counts(ambient_map.load_pair_record(path)),
-                         {"verdicts": 1, "solo": 1, "upgrade_owed": 1})
-        baseline_attempts.record_audit(path, "v-1", "pass", ["n", "r"], None, ["qa", "research"],
+        digest = self._write_verdict(path)
+        baseline_attempts.record_audit(path, "v-1", "pass", ["n", "r"], None, ["qa"], digest,
+                                       solo_by="qa")
+        entries = [entry for entry, _digest in baseline_attempts.ledger_rows(path)]
+        self.assertEqual(baseline_attempts.audit_counts(entries),
+                         {"verdicts": 1, "solo": 1, "upgrade_owed": 1, "orphans": 0})
+        baseline_attempts.record_audit(path, "v-1", "pass", ["n", "r"], None, ["qa", "research"], digest,
                                        upgrade=True)
-        self.assertEqual(baseline_attempts.audit_counts(ambient_map.load_pair_record(path)),
-                         {"verdicts": 1, "solo": 0, "upgrade_owed": 0})
+        entries = [entry for entry, _digest in baseline_attempts.ledger_rows(path)]
+        self.assertEqual(baseline_attempts.audit_counts(entries),
+                         {"verdicts": 1, "solo": 0, "upgrade_owed": 0, "orphans": 0})
 
 
 class FrozenEnginePinTest(unittest.TestCase):

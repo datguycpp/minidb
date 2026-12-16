@@ -25,6 +25,7 @@ Usage:
 """
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -204,24 +205,56 @@ def emission_rule_frozen(spec):
     return EMISSION_HOLD_TOKEN in (((entry or {}).get("note") or ""))
 
 
-AUDIT_KEYS = ("outcome", "fields_checked", "discrepancy", "halves")
+AUDIT_KEYS = ("outcome", "fields_checked", "discrepancy", "halves", "audited_digest")
 AUDIT_OUTCOMES = ("pass", "fail", "unavailable")
 
 
-def record_audit(path, audit_of, outcome, fields_checked, discrepancy, halves, solo_by=None,
-                 upgrade=False):
+def ledger_rows(path):
+    """[(entry, digest)] -- digest is sha256 of the line's RAW bytes as stored (JSON text, newline
+    stripped). The canonical form is the bytes in the file, never a re-serialisation of the parsed
+    dict: key order, separators and float formatting would make the digest a hash of a different
+    stream and red every honest audit.
+    """
+    rows = []
+    if not os.path.exists(path):
+        return rows
+    with open(path, "rb") as handle:
+        for raw in handle:
+            text = raw.rstrip(b"\n")
+            if not text.strip():
+                continue
+            rows.append((json.loads(text.decode()), hashlib.sha256(text).hexdigest()))
+    return rows
+
+
+def verdict_digest(path, verdict_id):
+    """Digest of the verdict line as stored. PRINT it for the auditor to confirm against their notes;
+    record_audit takes the confirmed digest as its own argument and never derives it from `audit_of` --
+    a digest computed from the claim it is meant to check is a tautology that reds nothing.
+    """
+    for entry, digest in ledger_rows(path):
+        if entry.get("id") == verdict_id and entry.get("verdict") in ("pass", "miss"):
+            return digest
+    return None
+
+
+def record_audit(path, audit_of, outcome, fields_checked, discrepancy, halves, audited_digest,
+                 solo_by=None, upgrade=False):
     """Append an audit record BESIDE the verdict line it corroborates — never editing that line.
 
     One join field across both record types: `audit_of` names the verdict line's `id`; `type`
     discriminates the base (`audit`) from a sweep addition (`audit-upgrade`). An audit record never
     carries a `verdict` field — a reader grepping verdict-shaped lines would otherwise count one audit
-    twice.
+    twice. `audited_digest` is the digest of the line the auditor EXAMINED (passed in, never derived
+    from `audit_of` here): the pin binds content to referent by comparing it against the line's own
+    digest.
     """
     if outcome not in AUDIT_OUTCOMES:
         raise ValueError("audit outcome %r not in %s" % (outcome, AUDIT_OUTCOMES))
     record = {"type": "audit-upgrade" if upgrade else "audit", "audit_of": audit_of,
               "outcome": outcome, "fields_checked": list(fields_checked),
-              "discrepancy": discrepancy, "halves": list(halves), "t": time.time()}
+              "discrepancy": discrepancy, "halves": list(halves), "t": time.time(),
+              "audited_digest": audited_digest}
     if solo_by:
         record["solo_by"] = solo_by
     # A solo stamp owes its missing half: flagged in the artifact, cleared by any later record (an
@@ -240,14 +273,23 @@ def audit_chain(entries, verdict_id):
 
 
 def audit_counts(entries):
-    """`verdicts` / `solo` / `upgrade_owed` over the ledger -- the sweep's obligation is a field, not a grep.
+    """`verdicts` / `solo` / `upgrade_owed` / `orphans` over the ledger -- the sweep's obligation is a field.
 
     solo: the verdict's latest audit record carries `solo_by`; upgrade_owed: that record still has
-    `upgrade_owed` true (no upgrade or joint stamp has been appended since).
+    `upgrade_owed` true (no upgrade or joint stamp has been appended since). orphans: audit records
+    whose `audit_of` names no verdict line -- counted, not redded: the ledger is append-only, so a
+    mistyped referent is unpayable by any appended line and stays as a scar in the record.
     """
-    counts = {"verdicts": 0, "solo": 0, "upgrade_owed": 0}
+    counts = {"verdicts": 0, "solo": 0, "upgrade_owed": 0, "orphans": 0}
+    verdict_ids = {entry.get("id") for entry in entries
+                   if entry.get("type") not in ("audit", "audit-upgrade")
+                   and entry.get("verdict") in ("pass", "miss")}
     for entry in entries:
-        if entry.get("type") in ("audit", "audit-upgrade") or entry.get("verdict") not in ("pass", "miss"):
+        if entry.get("type") in ("audit", "audit-upgrade"):
+            if entry.get("audit_of") not in verdict_ids:
+                counts["orphans"] += 1
+            continue
+        if entry.get("verdict") not in ("pass", "miss"):
             continue
         counts["verdicts"] += 1
         chain = audit_chain(entries, entry.get("id"))
@@ -261,19 +303,31 @@ def audit_counts(entries):
     return counts
 
 
-def audit_chain_problems(entries):
+def audit_chain_problems(rows):
     """The joined audit state of every verdict-shaped line. Empty list = every chain present and complete.
 
-    Audits happen after the verdict lands and the ledger is append-only, so the audit is joined TO the
-    verdict by `id`/`audit_of`, never written onto the verdict line.
+    `rows` is `ledger_rows(path)`: [(entry, digest)]. Audits happen after the verdict lands and the
+    ledger is append-only, so the audit is joined TO the verdict by `id`/`audit_of`, never written onto
+    the verdict line. Orphaned audit records are NOT a problem here -- they are counted (unpayable).
+    A digest mismatch is: it prints expected and stamped so the transposition is visible in one line.
     """
     problems = []
-    for number, entry in enumerate(entries, 1):
+    entries = [entry for entry, _digest in rows]
+    digests = {}
+    for entry, digest in rows:
+        if entry.get("verdict") in ("pass", "miss") and entry.get("id"):
+            digests[entry["id"]] = digest
+    for number, (entry, _digest) in enumerate(rows, 1):
         if entry.get("type") in ("audit", "audit-upgrade"):
             if not entry.get("audit_of"):
                 problems.append("line %d: audit record with no audit_of" % number)
             if "verdict" in entry:
                 problems.append("line %d: audit record carrying a verdict field" % number)
+            expected = digests.get(entry.get("audit_of"))
+            stamped = entry.get("audited_digest")
+            if expected and stamped != expected:
+                problems.append("line %d: audited_digest mismatch for audit_of %s — expected: %s, "
+                                "stamped: %s" % (number, entry.get("audit_of"), expected, stamped))
             continue
         if entry.get("verdict") not in ("pass", "miss"):
             continue

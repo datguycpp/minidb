@@ -126,10 +126,10 @@ def audit_line():
         import ambient_map
         import baseline_attempts
         path = baseline_attempts.PAIR_RECORD
-        entries = ambient_map.load_pair_record(path) if os.path.exists(path) else []
+        entries = [entry for entry, _digest in baseline_attempts.ledger_rows(path)]
         counts = baseline_attempts.audit_counts(entries)
-        return "  audit  verdicts: %d, solo: %d, upgrade-owed: %d" % (
-            counts["verdicts"], counts["solo"], counts["upgrade_owed"])
+        return "  audit  verdicts: %d, solo: %d, upgrade-owed: %d, orphans: %d" % (
+            counts["verdicts"], counts["solo"], counts["upgrade_owed"], counts["orphans"])
     except Exception as error:                      # a broken ledger must be loud, not silent
         return "  audit  UNREADABLE (%s)" % error
 

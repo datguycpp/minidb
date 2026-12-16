@@ -5052,3 +5052,21 @@ Nothing above the first entry was edited in the move.
   a joint stamp). Green stays green (no lock), but the obligation is a field, not a grep: `make verify`
   prints `audit  verdicts: N, solo: M, upgrade-owed: K` on every ritual, counted by `audit_counts` over
   the audit chain.
+  (Environment note: `/tmp/minidb-d89f689` was pruned from tmp after this session's earlier runs; the
+  frozen worktree was re-added with `git worktree prune && git worktree add /tmp/minidb-d89f689 d89f689`
+  — engine sha256 73def349f36471bb8d04168a63b19fde177f53fd010626af6991c41b9c29d0a8, matching the pin --
+  and `test_an_attempt_record_names_its_comparator`, which needs it, is green again.)
+  **Join integrity: orphans counted, digests bound.** `audit_chain_problems` now takes
+  `ledger_rows(path)` = `[(entry, sha256(raw line bytes, newline stripped))]` -- the canonical digest is
+  the stored bytes, never a re-serialisation (key order/separators/float format would hash a different
+  stream and red every honest audit). Every audit record carries `audited_digest` = the digest of the
+  verdict line the auditor examined; `record_audit` takes it as an explicit argument and never derives
+  it from `audit_of` (a digest computed from the claim it checks is a tautology that reds nothing);
+  `verdict_digest(path, id)` prints it for the auditor to confirm. A mismatch reds with both values
+  printed -- `expected: <digest>, stamped: <digest>`. An audit whose `audit_of` names no verdict line is
+  an **orphan: counted, not redded** (`audit_counts["orphans"]`, printed by `make verify` as
+  `verdicts: N, solo: M, upgrade-owed: K, orphans: J`) -- payability split: a red is for what an appended
+  line can fix, a count is for what only time and the correction protocol can carry (the ledger is
+  append-only; the typo is permanent, the correction is appended beside it). Boundary: no record-side
+  mechanism catches a wrong id entered *before* examination -- the auditor examines B believing it is A
+  and the record honestly describes B; that is caught by consequence, A stays red and owed until paid.
