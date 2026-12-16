@@ -776,7 +776,7 @@ def hold_rows(pair_record):
 
 
 def row_horizon_outcome(row, forwards, measured_by_row, done, live, stops=None, held=None,
-                        measured_windows=None):
+                        measured_windows=None, quarantine_gaps=0):
     """One sentence for one row, from that row's own status.
 
     A recorded verdict is checked FIRST: a complete pair at 16:00 followed by a dead sampler at 23:59 must
@@ -824,6 +824,9 @@ def row_horizon_outcome(row, forwards, measured_by_row, done, live, stops=None, 
                 "sentence is withheld rather than claiming a window the instrument could not spend"
                 % (label, measured_by_row[UNATTRIBUTED]))
     if not live:
+        if quarantine_gaps:
+            return ("%s: insufficient observation (quarantine gap: %d repair(s) recorded) — the "
+                    "sampler was not live at the horizon" % (label, quarantine_gaps))
         return "%s: insufficient observation — the sampler was not live at the horizon" % label
     if forwards_here:
         # A stop recorded after forwards is the same named cause as the zero-forward branch: the
@@ -863,19 +866,35 @@ def horizon_status(path, now=None, end=None, watch_log=WATCH_LOG, attempt_log=AT
     now = time.time() if now is None else now
     end = datetime.datetime(*(end or HORIZON_END)).timestamp()
     days_left = (end - now) / 86400.0
+    counts = quarantine_counts(path)
     if not records:
         return {"expired": days_left <= 0, "days_left": days_left, "live": False, "coverage_h": 0.0,
-                "largest_gap_h": None, "outcome": "insufficient observation — no samples"}
+                "largest_gap_h": None, "quarantines": counts["quarantines"],
+                "quarantines_verified": counts["verified"], "quarantine_gaps": 0,
+                "outcome": "insufficient observation — no samples"}
     age = now - records[-1]["t"]
     gaps = [records[i + 1]["t"] - records[i]["t"] for i in range(len(records) - 1)]
     largest = max(gaps) / 3600.0 if gaps else 0.0
+    # A quarantine marker sitting inside a sampling gap is a repair that removed minutes from the
+    # series: the gap has a recorded cause, and the sentence beside it must say so.
+    repair_gaps = 0
+    for event in quarantine_events(path):
+        stamp = event.get("t")
+        if stamp is None:
+            continue
+        for index in range(len(records) - 1):
+            if records[index]["t"] <= stamp <= records[index + 1]["t"]:
+                repair_gaps += 1
+                break
     # Coverage is the sum of the intervals actually sampled -- NOT span minus sum-of-gaps, which is
     # identically zero because the consecutive gaps partition the span.
     tolerance = max(2 * 5, MAX_AGE)
     covered = sum(gap for gap in gaps if gap <= tolerance) / 3600.0
     live = age <= MAX_AGE
     result = {"expired": days_left <= 0, "days_left": days_left, "live": live, "age": age,
-              "coverage_h": covered, "largest_gap_h": largest}
+              "coverage_h": covered, "largest_gap_h": largest,
+              "quarantines": counts["quarantines"], "quarantines_verified": counts["verified"],
+              "quarantine_gaps": repair_gaps}
     result["rows"] = row_outcomes(path)
     if days_left <= 0:
         forwards, _measured_total, returned, measured_by_row = forward_counts(watch_log, attempt_log)
@@ -884,7 +903,8 @@ def horizon_status(path, now=None, end=None, watch_log=WATCH_LOG, attempt_log=AT
         windows = measured_windows(attempt_log)
         held = hold_rows(pair_record)
         result["per_row_outcomes"] = [row_horizon_outcome(row, forwards, measured_by_row, done, live,
-                                                          stops, held, windows)
+                                                          stops, held, windows,
+                                                          quarantine_gaps=result["quarantine_gaps"])
                                       for row in result["rows"]]
         result["per_row"] = ["%s: %s" % (row["label"],
                                          "never reached yes (0 candidate windows)"
@@ -935,10 +955,11 @@ def modes(path, target=TARGET_LOAD, band=BAND, share=MODE_SHARE, max_age=MAX_AGE
         print("ambient_modes: REFUSED — %s" % error)
         return 3
     print("horizon: ends %04d-%02d-%02d %02d:%02d local | days_left=%.2f | sampler=%s | coverage=%.1fh "
-          "largest_gap=%.1fh"
+          "largest_gap=%.1fh | quarantines=%d verified=%d"
           % (HORIZON_END[0], HORIZON_END[1], HORIZON_END[2], HORIZON_END[3], HORIZON_END[4],
              horizon["days_left"], "live" if horizon["live"] else "STALE", horizon["coverage_h"],
-             horizon["largest_gap_h"] or 0.0))
+             horizon["largest_gap_h"] or 0.0, horizon.get("quarantines", 0),
+             horizon.get("quarantines_verified", 0)))
     for row in horizon["rows"]:
         print("row outcome: %-9s target=%.2f band=[%.2f,%.2f] yes_runs=%d last_yes=%s pending_recurrence=%s"
               % (row["label"], row["target"], row["band"][0], row["band"][1], row["yes_runs"],

@@ -5201,6 +5201,18 @@ Nothing above the first entry was edited in the move.
   (tampered retained line -> verified 0 while the tail still matches),
   `test_a_cut_at_line_one_has_no_boundary_line_and_still_verifies`. Suite **752 OK (1 skipped)**;
   `make verify` PASS 5/5.
+  **The nightly sentence carries the quarantine counts too.** `horizon_status` adds `quarantines`,
+  `quarantines_verified` and `quarantine_gaps` (a marker whose `t` falls inside a sampling gap in the
+  sample series -- the gap has a recorded cause). The `modes` horizon line now reads `... coverage=...h
+  largest_gap=...h | quarantines=K verified=J` beside coverage (verify's `quarantine  quarantines: K,
+  verified: J` stays the loud-pending summary). `row_horizon_outcome`'s `insufficient observation`
+  sentence names the repair when a quarantine gap contributed:
+  `insufficient observation (quarantine gap: N repair(s) recorded) — the sampler was not live at the
+  horizon` (no gap -> unchanged sentence). Tests: `test_a_quarantine_gap_is_named_in_the_insufficient_sentence`
+  (marker inside a stale gap -> parenthetical + counts 1/1) and
+  `test_the_mode_line_prints_quarantine_counts_beside_coverage` (output contains `coverage=` and
+  `quarantines=1 verified=1`). Live line: `... coverage=557.5h largest_gap=45.0h | quarantines=0
+  verified=0`. Suite **754 OK (1 skipped)**; `make verify` PASS 5/5.
   **Join integrity: orphans counted, digests bound.** `audit_chain_problems` now takes
   `ledger_rows(path)` = `[(entry, sha256(raw line bytes, newline stripped))]` -- the canonical digest is
   the stored bytes, never a re-serialisation (key order/separators/float format would hash a different

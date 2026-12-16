@@ -655,3 +655,48 @@ class QuarantineTest(unittest.TestCase):
             self.assertEqual(ambient_map.quarantine_counts(path), {"quarantines": 1, "verified": 1})
         finally:
             shutil.rmtree(directory)
+
+    def test_a_quarantine_gap_is_named_in_the_insufficient_sentence(self):
+        directory = tempfile.mkdtemp()
+        path = os.path.join(directory, "ambient.jsonl")
+        now = time.time()
+        with open(path, "w") as handle:
+            for index in range(3):
+                handle.write(json.dumps({"t": now - 90000 + index * 5, "load": 0.30}) + "\n")
+            handle.write('{"t": 1, "load": 0.3')
+        try:
+            self.assertEqual(ambient_map.quarantine(path, 4, by="qa", now=now - 89000), 0)
+            with open(path, "a") as handle:
+                handle.write(json.dumps({"t": now - 82000, "load": 0.30}) + "\n")
+            empty = os.path.join(directory, "empty.jsonl")
+            result = ambient_map.horizon_status(path, watch_log=empty, attempt_log=empty,
+                                               pair_record=empty, end=(2026, 11, 1, 0, 0, 0))
+            night = [line for line in result["per_row_outcomes"] if line.startswith("night")][0]
+            self.assertIn("insufficient observation (quarantine gap: 1 repair(s) recorded)", night)
+            self.assertEqual(result["quarantines"], 1)
+            self.assertEqual(result["quarantines_verified"], 1)
+        finally:
+            shutil.rmtree(directory)
+
+    def test_the_mode_line_prints_quarantine_counts_beside_coverage(self):
+        directory = tempfile.mkdtemp()
+        path = os.path.join(directory, "ambient.jsonl")
+        now = time.time()
+        with open(path, "w") as handle:
+            for index in range(3):
+                handle.write(json.dumps({"t": now - 90000 + index * 5, "load": 0.30}) + "\n")
+            handle.write('{"t": 1, "load": 0.3')
+        try:
+            self.assertEqual(ambient_map.quarantine(path, 4, by="qa", now=now - 89000), 0)
+            with open(path, "a") as handle:
+                handle.write(json.dumps({"t": now - 60, "load": 0.30}) + "\n")
+                handle.write(json.dumps({"t": now - 30, "load": 0.30}) + "\n")
+            captured = io.StringIO()
+            with contextlib.redirect_stdout(captured):
+                code = ambient_map.modes(path)
+            output = captured.getvalue()
+            self.assertEqual(code, 0)
+            self.assertIn("coverage=", output)
+            self.assertIn("quarantines=1 verified=1", output)
+        finally:
+            shutil.rmtree(directory)
