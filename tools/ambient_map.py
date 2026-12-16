@@ -778,6 +778,14 @@ def row_horizon_outcome(row, forwards, measured_by_row, done, live, stops=None, 
     if not live:
         return "%s: insufficient observation — the sampler was not live at the horizon" % label
     if forwards_here:
+        # A stop recorded after forwards is the same named cause as the zero-forward branch: the
+        # capture's comparator refusals and the harness's emission refusals happen mid-run, so the
+        # tag must reach the sentence here too, not only when forwards == 0.
+        reason = (stops or {}).get(key)
+        if reason:
+            return ("%s: %s (%s) — yes_windows=%d forwards=%d measured=0: the watcher stopped on a "
+                    "recorded stop" % (label, OUTCOME_INSTRUMENT_UNABLE, reason, row["yes_runs"],
+                                       forwards_here))
         return ("%s: %s — yes_windows=%d forwards=%d measured=0"
                 % (label, OUTCOME_INSTRUMENT_UNABLE, row["yes_runs"], forwards_here))
     if row["yes_runs"] > 0:

@@ -5115,6 +5115,17 @@ Nothing above the first entry was edited in the move.
   allowed), `test_an_unregistered_refusal_tag_lands_as_the_named_catch` (poll -> reason
   `refusal-tag-unregistered`, detail carries `never-registered`), and the horizon standing check now
   iterates domain ∪ catches (20 reasons). Suite **739 OK (1 skipped)**; `make verify` PASS 5/5.
+  **The forwards-positive branch carries the stop reason too.** `row_horizon_outcome`'s
+  `forwards_here` branch consulted `stops` only after this fold: a stop recorded mid-run (the capture's
+  four comparator refusals happen during the measured run; the harness's emission refusals happen after
+  pairs are spent) printed the generic `windows-observed-instrument-unable — yes_windows=N forwards=F
+  measured=0` with no tag. It now prints `windows-observed-instrument-unable (<reason>) — yes_windows=N
+  forwards=F measured=0: the watcher stopped on a recorded stop` when a stop is recorded. The standing
+  check builds **both shapes per reason** (zero-forward: stop only; forwards-positive: launch + stop)
+  for all 20 reasons (17 writer tags + 3 seam catches) and asserts the tag in the sentence and
+  `forwards=1` in the second. Live print checked: `night: windows-observed-instrument-unable
+  (comparator-pending) — yes_windows=0 forwards=1 measured=0: the watcher stopped on a recorded stop`.
+  Suite **739 OK (1 skipped)**; `make verify` PASS 5/5.
   **Join integrity: orphans counted, digests bound.** `audit_chain_problems` now takes
   `ledger_rows(path)` = `[(entry, sha256(raw line bytes, newline stripped))]` -- the canonical digest is
   the stored bytes, never a re-serialisation (key order/separators/float format would hash a different

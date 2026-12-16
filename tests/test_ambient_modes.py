@@ -233,16 +233,29 @@ class HorizonOutcomeSetTest(unittest.TestCase):
         import baseline_attempts
         domain = baseline_attempts.refusal_tag_domain()
         self.assertGreater(len(domain), 5)
+        row_id = "gate3:d89f689+:0.38"
+        # Both log shapes the producer can reach: zero forwards (stood down before spending a
+        # window) and forwards-positive (a stop mid-run: comparator refusals during the measured
+        # run, emission refusals after pairs are spent). The tag must name the cause in both.
+        shapes = (
+            ("zero-forward", [{"row": row_id, "action": "stop", "reason": "TAG"}]),
+            ("forwards-positive", [{"row": row_id, "action": "launch"},
+                                   {"row": row_id, "action": "stop", "reason": "TAG"}]),
+        )
         for tag in sorted(domain | set(baseline_attempts.REFUSAL_SEAM_CATCHES)):
-            watch = [{"row": "gate3:d89f689+:0.38", "action": "stop", "reason": tag}]
-            directory, paths = self.build(self.fresh_ambient(), watch, [])
-            try:
-                night = [line for line in self.horizon(paths)["per_row_outcomes"]
-                         if line.startswith("night")][0]
-                self.assertIn("windows-observed-instrument-unable (%s)" % tag, night,
-                              "tag %s not printed by the horizon" % tag)
-            finally:
-                shutil.rmtree(directory)
+            for shape, template in shapes:
+                watch = [dict(entry, **({"reason": tag} if entry.get("reason") == "TAG" else {}))
+                         for entry in template]
+                directory, paths = self.build(self.fresh_ambient(), watch, [])
+                try:
+                    night = [line for line in self.horizon(paths)["per_row_outcomes"]
+                             if line.startswith("night")][0]
+                    self.assertIn("windows-observed-instrument-unable (%s)" % tag, night,
+                                  "tag %s not printed by the horizon in the %s shape" % (tag, shape))
+                    if shape == "forwards-positive":
+                        self.assertIn("forwards=1", night)
+                finally:
+                    shutil.rmtree(directory)
 
     def test_forwards_without_measurement_reads_instrument_unable(self):
         watch = [{"row": "gate3:d89f689+:0.38", "action": "launch"},
