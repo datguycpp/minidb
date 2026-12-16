@@ -225,6 +225,22 @@ class HorizonOutcomeSetTest(unittest.TestCase):
         finally:
             shutil.rmtree(directory)
 
+    def test_every_refusal_tag_reaches_the_horizon_sentence(self):
+        # Standing check: a stop reason written by pair_watch must be spoken by the horizon, one
+        # case per tag the runner's refusals map to -- the watch log IS the carrier, and no tag may
+        # collapse back into "unexpected-exit-6" or an absence label.
+        for tag in ("frozen-worktree-absent", "worktree-dirty", "worktree-revision-drift",
+                    "engine-drift", "engine-unreadable", "mixed-subject"):
+            watch = [{"row": "gate3:d89f689+:0.38", "action": "stop", "reason": tag}]
+            directory, paths = self.build(self.fresh_ambient(), watch, [])
+            try:
+                night = [line for line in self.horizon(paths)["per_row_outcomes"]
+                         if line.startswith("night")][0]
+                self.assertIn("windows-observed-instrument-unable (%s)" % tag, night,
+                              "tag %s not printed by the horizon" % tag)
+            finally:
+                shutil.rmtree(directory)
+
     def test_forwards_without_measurement_reads_instrument_unable(self):
         watch = [{"row": "gate3:d89f689+:0.38", "action": "launch"},
                  {"row": "gate3:d89f689+:0.38", "action": "invoked", "exit": 1}]

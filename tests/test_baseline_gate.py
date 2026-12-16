@@ -688,6 +688,20 @@ class FrozenEnginePinTest(unittest.TestCase):
             self.require().verify_engine(os.path.join(tempfile.mkdtemp(), "absent.py"), "c" * 64)
         self.assertEqual(caught.exception.code, 6)   # unverifiable never passes
 
+    def test_runner_refusals_map_to_the_canonical_stop_reasons(self):
+        cases = (
+            ("frozen-runner: frozen-worktree-absent — /tmp/minidb-d89f689 does not exist",
+             "frozen-worktree-absent"),
+            ("frozen-runner: WORKTREE DIRTY — /tmp/x carries uncommitted or untracked changes: ?? stray.py",
+             "worktree-dirty"),
+            ("frozen-runner: WORKTREE REVISION DRIFT — the row names d89f689, this worktree's HEAD is 1234567.",
+             "worktree-revision-drift"),
+            ("frozen-runner: ENGINE DRIFT — expected sha256=aa, actual sha256=bb", "engine-drift"),
+        )
+        for message, tag in cases:
+            self.assertEqual(baseline_attempts.refusal_tag(message), tag)
+        self.assertIsNone(baseline_attempts.refusal_tag("unrelated text"))
+
     def test_an_absent_worktree_refuses_with_the_recreation_command_and_pin(self):
         module = self.require()
         missing = os.path.join(tempfile.mkdtemp(), "minidb-pruned")

@@ -26,6 +26,7 @@ Usage:
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -142,16 +143,29 @@ def poll(spec, base, tolerance, dry_run=False, watch_log=WATCH_LOG):
     print("pair_watch: %s reads yes (share %.1f%%) — launching the pair harness"
           % (spec, 100 * state["share"]), flush=True)
     result = subprocess.run([sys.executable, HARNESS, "--comparator", spec,
-                             "--subject-comparator", spec])
+                             "--subject-comparator", spec], capture_output=True, text=True)
+    # Echo the harness's own words: the refusal tag it prints is the only carrier the stop record
+    # has of WHY a pruned worktree, a dirty tree and revision drift are three different defects.
+    output = (result.stdout or "") + (result.stderr or "")
+    if output:
+        sys.stdout.write(output)
+        sys.stdout.flush()
     # Exit 5 is the harness's "another pair holds the box lock": a window that existed and was being spent
     # by someone else. It is a WAIT, not a launch failure -- the distinction the poll log exists to keep.
     # Exit 6: the instrument cannot run this row at all (pending row without a measured sidecar, drift, an
     # unknown identity). Deterministic, so a watcher that retries turns a one-second defect into thousands of
     # empty records -- it must STOP, and exit 0 so the supervisor does not restart it into the same wall.
     if result.returncode == 6:
-        record(watch_log, dict(entry, action="stop", reason="instrument-refused", t_end=time.time()))
-        print("pair_watch: STOPPING — the instrument refused this row (exit 6). A defect is not a window; "
-              "a human must fix the path and restart the unit.")
+        match = re.search(r"tag=([a-z0-9-]+)", output)
+        reason = match.group(1) if match else "instrument-refused"
+        detail = next((line.strip() for line in output.splitlines() if "INSTRUMENT REFUSED" in line
+                       or "frozen-runner:" in line), "")
+        stop = dict(entry, action="stop", reason=reason, t_end=time.time())
+        if detail:
+            stop["detail"] = detail[:500]
+        record(watch_log, stop)
+        print("pair_watch: STOPPING — the instrument refused this row (exit 6, %s). A defect is not a "
+              "window; a human must fix the path and restart the unit." % reason)
         return "stop"
     if result.returncode == 5:
         record(watch_log, dict(entry, action="wait", reason="lock", t_end=time.time()))

@@ -5068,6 +5068,18 @@ Nothing above the first entry was edited in the move.
   `test_an_absent_worktree_refuses_with_the_recreation_command_and_pin` and
   `test_a_dirty_worktree_refuses_and_prints_the_paths`. The pin has now survived two recreations of the
   /tmp worktree with zero hash incidents -- the argument for keeping it.
+  **The refusal tag now travels: runner -> harness `tag=` -> watch-log stop reason -> horizon.** Before
+  this fold the watcher recorded every exit-6 as `unexpected-exit-6`, so a pruned worktree, a dirty tree
+  and revision drift were one number in the sentence-reader. `baseline_attempts.refusal_tag` maps the
+  runner's message to canonical tags (`frozen-worktree-absent`, `worktree-dirty`,
+  `worktree-revision-drift`, `engine-drift`, `engine-unreadable`, `mixed-subject`); the harness prints
+  `INSTRUMENT REFUSED (exit 6) tag=<tag>`; `pair_watch` captures the harness output (echoing it),
+  records `reason: <tag>` and `detail: <runner line>` on the stop, falling back to `instrument-refused`
+  when no tag is present; `stop_reasons` -> horizon prints
+  `windows-observed-instrument-unable (<tag>)`. Standing check:
+  `test_every_refusal_tag_reaches_the_horizon_sentence` (one temp-log case per tag),
+  `test_a_harness_refusal_tag_lands_in_the_stop_record` (poll against a stubbed exit-6 harness),
+  and the tag mapping test. Suite **735 OK (1 skipped)**.
   **Join integrity: orphans counted, digests bound.** `audit_chain_problems` now takes
   `ledger_rows(path)` = `[(entry, sha256(raw line bytes, newline stripped))]` -- the canonical digest is
   the stored bytes, never a re-serialisation (key order/separators/float format would hash a different

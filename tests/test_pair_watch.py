@@ -126,6 +126,35 @@ class PairWatchTest(unittest.TestCase):
         # version-equality on a long-lived process
         self.assertIn("rev", entry)
 
+    def test_a_harness_refusal_tag_lands_in_the_stop_record(self):
+        # The harness prints `tag=<...>` on an exit-6 refusal; the watcher's stop line carries it as
+        # its reason (and keeps the runner's line as detail) instead of collapsing every refusal
+        # into `unexpected-exit-6` / `instrument-refused`.
+        log = self.watch_log()
+        path = self.ambient([(self.now - 300 + i * 5, 0.35) for i in range(60)])
+        original_ambient, original_run = pair_watch.AMBIENT, pair_watch.subprocess.run
+
+        class Done:
+            returncode = 6
+            stdout = ("attempt 1: INSTRUMENT REFUSED (exit 6) tag=frozen-worktree-absent — the capture "
+                      "cannot run this row at all. frozen-runner: frozen-worktree-absent — "
+                      "/tmp/minidb-d89f689 does not exist (tmp prune or fresh checkout).")
+            stderr = ""
+
+        pair_watch.AMBIENT = path
+        pair_watch.subprocess.run = lambda *args, **kwargs: Done()
+        try:
+            base, tol = pair_watch.row_band("gate3:d89f689+:0.38")
+            self.assertEqual(pair_watch.poll("gate3:d89f689+:0.38", base, tol, dry_run=False,
+                                             watch_log=log), "stop")
+        finally:
+            pair_watch.AMBIENT, pair_watch.subprocess.run = original_ambient, original_run
+        with open(log) as handle:
+            rows = [json.loads(line) for line in handle if line.strip()]
+        stop = [row for row in rows if row.get("action") == "stop"][-1]
+        self.assertEqual(stop["reason"], "frozen-worktree-absent")
+        self.assertIn("frozen-runner:", stop.get("detail", ""))
+
     def test_a_measured_baseline_also_blocks_a_relaunch(self):
         # The half-pair rule read backwards: a baseline-only pair is spend already made, so re-entering the
         # window would re-measure the ceiling instead of completing the subject leg.

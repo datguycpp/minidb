@@ -538,6 +538,28 @@ def write_sidecar(spec, base, gate="gate3"):
     return path
 
 
+REFUSAL_TAGS = (
+    ("frozen-worktree-absent", "frozen-worktree-absent"),
+    ("WORKTREE DIRTY", "worktree-dirty"),
+    ("WORKTREE REVISION DRIFT", "worktree-revision-drift"),
+    ("ENGINE DRIFT", "engine-drift"),
+    ("ENGINE UNREADABLE", "engine-unreadable"),
+    ("mixed subject", "mixed-subject"),
+)
+
+
+def refusal_tag(text):
+    """Canonical refusal tag for a runner refusal message -- what the watch log's stop reason carries.
+
+    One vocabulary from the runner's stderr to the horizon sentence: a pruned worktree, a dirty tree
+    and revision drift are three different defects, not `unexpected-exit-6`.
+    """
+    for marker, tag in REFUSAL_TAGS:
+        if text and marker in text:
+            return tag
+    return None
+
+
 def run_attempt(number, comparator, sidecar=None, leg="baseline"):
     """One capture. The baseline leg runs on the FROZEN engine; the subject leg on HEAD.
 
@@ -572,9 +594,13 @@ def run_attempt(number, comparator, sidecar=None, leg="baseline"):
     if refusal:
         record["refusal"] = refusal.group(1).strip()
     if leg == "baseline" and result.returncode == 6:
-        record["refusal"] = next((line.strip() for line in text.splitlines()
-                                  if "frozen-runner:" in line and "DRIFT" in line.upper()), "") or \
-            record.get("refusal", "")
+        line = next((item.strip() for item in text.splitlines()
+                     if item.strip().startswith("frozen-runner:")), "")
+        if line:
+            record["refusal"] = line
+        tag = refusal_tag(record.get("refusal", ""))
+        if tag:
+            record["refusal_tag"] = tag
     return record, text
 
 
@@ -675,9 +701,11 @@ def main(argv=None):
             loads_after = read_loads()
 
         if record["exit"] == 6:
-            print("attempt %d: INSTRUMENT REFUSED (exit 6) — the capture cannot run this row at all. This is "
-                  "a defect, not a window: retrying cannot change it, so the run stops and no attempt is "
-                  "consumed. %s" % (number, record.get("refusal") or ""))
+            tag = record.get("refusal_tag")
+            print("attempt %d: INSTRUMENT REFUSED (exit 6)%s — the capture cannot run this row at all. "
+                  "This is a defect, not a window: retrying cannot change it, so the run stops and no "
+                  "attempt is consumed. %s" % (number, " tag=%s" % tag if tag else "",
+                                                 record.get("refusal") or ""))
             release_lock(lock)
             return 6
         record["pre_load"] = round(load, 2)
