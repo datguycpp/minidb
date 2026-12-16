@@ -540,14 +540,32 @@ def write_sidecar(spec, base, gate="gate3"):
 
 REFUSAL_TAG_LINE = re.compile(r"^refusal-tag: ([a-z0-9-]+)\s*$", re.MULTILINE)
 
+# Seam-level catch names: they can be a stop reason but are not writer tags (never generated from
+# the writers' literal refuse() sites).
+REFUSAL_SEAM_CATCHES = ("instrument-refused", "refusal-tag-unregistered", "refusal-tag-multiple")
 
-def refusal_tag_from(text):
-    """The canonical tag from the structured `refusal-tag: <tag>` line (anchored: alone on its own
-    line). The vocabulary is emitted at each refusal's origin (frozen runner, capture, this harness);
-    this reads the marker and maintains no second list to keep in step.
+
+def seam_reason(tags, domain=None):
+    """The seam's verdict on the structured `refusal-tag:` lines found in a writer's output.
+
+    Exactly one line whose tag is in the generated domain (or a seam catch name) is a named
+    refusal. Zero lines -> None (downstream catch `instrument-refused`). More than one -> named
+    refusal `refusal-tag-multiple` (one structured line per exit-6 chain). A tag outside the domain
+    -> `refusal-tag-unregistered`: a fourth writer cannot wear a registered cause's shape.
     """
-    match = REFUSAL_TAG_LINE.search(text or "")
-    return match.group(1) if match else None
+    if not tags:
+        return None
+    if len(tags) > 1:
+        return "refusal-tag-multiple"
+    if domain is None:
+        domain = refusal_tag_domain()
+    return tags[0] if tags[0] in domain or tags[0] in REFUSAL_SEAM_CATCHES \
+        else "refusal-tag-unregistered"
+
+
+def refusal_seam(text, domain=None):
+    """Read the seam verdict from a writer's output (zero, one, or many structured lines)."""
+    return seam_reason(REFUSAL_TAG_LINE.findall(text or ""), domain)
 
 
 def refuse(tag, message):
@@ -641,7 +659,7 @@ def run_attempt(number, comparator, sidecar=None, leg="baseline"):
                      if item.strip().startswith("frozen-runner:")), "")
         if line:
             record["refusal"] = line
-        tag = refusal_tag_from(text)
+        tag = refusal_seam(text)
         if tag:
             record["refusal_tag"] = tag
     return record, text

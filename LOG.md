@@ -5101,6 +5101,20 @@ Nothing above the first entry was edited in the move.
   catch (tagless output -> catch, a state that names itself). Verified: CLI absent refusal prints
   `refusal-tag: frozen-worktree-absent` then the prose + recreation command. Suite **738 OK (1 skipped)**;
   `make verify` PASS 5/5 (738 tests).
+  **The seam is membership-checked, and one structured line per exit-6 chain.**
+  `baseline_attempts.refusal_seam(text)` / `seam_reason(tags)` is now the only extractor (pair_watch
+  imports it; its own regex is deleted): zero structured lines -> None (downstream `instrument-refused`
+  catch); exactly one, whose tag is in the generated 17-tag domain **or** a seam catch -> that tag;
+  a tag outside the domain -> named catch **`refusal-tag-unregistered`** (a fourth writer cannot wear a
+  registered cause's shape); more than one structured line -> named catch **`refusal-tag-multiple`**
+  (never first-match-wins). `REFUSAL_SEAM_CATCHES = ("instrument-refused", "refusal-tag-unregistered",
+  "refusal-tag-multiple")` are seam vocabulary, never generated from refuse() sites and asserted
+  absent from the domain. pair_watch: on a catch, `detail` prints the offending value(s) as
+  `refusal-tag lines: <tags>`. Tests: `test_the_seam_accepts_only_generated_tags_and_names_the_rest`
+  (genuine tag, prose mention, forged `whatever` -> unregistered, two lines -> multiple, relayed catch
+  allowed), `test_an_unregistered_refusal_tag_lands_as_the_named_catch` (poll -> reason
+  `refusal-tag-unregistered`, detail carries `never-registered`), and the horizon standing check now
+  iterates domain ∪ catches (20 reasons). Suite **739 OK (1 skipped)**; `make verify` PASS 5/5.
   **Join integrity: orphans counted, digests bound.** `audit_chain_problems` now takes
   `ledger_rows(path)` = `[(entry, sha256(raw line bytes, newline stripped))]` -- the canonical digest is
   the stored bytes, never a re-serialisation (key order/separators/float format would hash a different

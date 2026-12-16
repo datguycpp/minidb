@@ -26,7 +26,6 @@ Usage:
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -34,10 +33,7 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 import ambient_map  # noqa: E402
-
-# The structured line every exit-6 writer emits: `refusal-tag: <tag>` alone on its own line. One
-# anchored extractor, three producers (frozen runner, capture, harness) -- never a regex over prose.
-REFUSAL_TAG_LINE = re.compile(r"^refusal-tag: ([a-z0-9-]+)\s*$", re.MULTILINE)
+import baseline_attempts  # noqa: E402
 
 AMBIENT = os.path.expanduser("~/.minidb-ambient.jsonl")
 WATCH_LOG = os.path.expanduser("~/.minidb-pair-watch.jsonl")
@@ -160,10 +156,13 @@ def poll(spec, base, tolerance, dry_run=False, watch_log=WATCH_LOG):
     # unknown identity). Deterministic, so a watcher that retries turns a one-second defect into thousands of
     # empty records -- it must STOP, and exit 0 so the supervisor does not restart it into the same wall.
     if result.returncode == 6:
-        match = REFUSAL_TAG_LINE.search(output)
-        reason = match.group(1) if match else "instrument-refused"
+        reason = baseline_attempts.refusal_seam(output) or "instrument-refused"
         detail = next((line.strip() for line in output.splitlines() if "INSTRUMENT REFUSED" in line
                        or "frozen-runner:" in line), "")
+        if reason in ("refusal-tag-unregistered", "refusal-tag-multiple"):
+            # print the offending values: the unregistered tag / every structured line seen
+            detail = "refusal-tag lines: %s" % ", ".join(
+                baseline_attempts.REFUSAL_TAG_LINE.findall(output))
         stop = dict(entry, action="stop", reason=reason, t_end=time.time())
         if detail:
             stop["detail"] = detail[:500]

@@ -233,7 +233,7 @@ class HorizonOutcomeSetTest(unittest.TestCase):
         import baseline_attempts
         domain = baseline_attempts.refusal_tag_domain()
         self.assertGreater(len(domain), 5)
-        for tag in sorted(domain):
+        for tag in sorted(domain | set(baseline_attempts.REFUSAL_SEAM_CATCHES)):
             watch = [{"row": "gate3:d89f689+:0.38", "action": "stop", "reason": tag}]
             directory, paths = self.build(self.fresh_ambient(), watch, [])
             try:

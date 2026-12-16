@@ -179,6 +179,30 @@ class PairWatchTest(unittest.TestCase):
             stop = [json.loads(line) for line in handle if line.strip()][-1]
         self.assertEqual(stop["reason"], "instrument-refused")
 
+    def test_an_unregistered_refusal_tag_lands_as_the_named_catch(self):
+        # A fourth writer forging a syntactically valid tag: not a reason, the named catch, with the
+        # offending value printed in the stop detail.
+        log = self.watch_log()
+        path = self.ambient([(self.now - 300 + i * 5, 0.35) for i in range(60)])
+        original_ambient, original_run = pair_watch.AMBIENT, pair_watch.subprocess.run
+
+        class Done:
+            returncode = 6
+            stdout = "refusal-tag: never-registered\nattempt 1: INSTRUMENT REFUSED (exit 6)\n"
+            stderr = ""
+
+        pair_watch.AMBIENT = path
+        pair_watch.subprocess.run = lambda *args, **kwargs: Done()
+        try:
+            base, tol = pair_watch.row_band("gate3:d89f689+:0.38")
+            pair_watch.poll("gate3:d89f689+:0.38", base, tol, dry_run=False, watch_log=log)
+        finally:
+            pair_watch.AMBIENT, pair_watch.subprocess.run = original_ambient, original_run
+        with open(log) as handle:
+            stop = [json.loads(line) for line in handle if line.strip()][-1]
+        self.assertEqual(stop["reason"], "refusal-tag-unregistered")
+        self.assertIn("never-registered", stop.get("detail", ""))
+
     def test_a_measured_baseline_also_blocks_a_relaunch(self):
         # The half-pair rule read backwards: a baseline-only pair is spend already made, so re-entering the
         # window would re-measure the ceiling instead of completing the subject leg.
