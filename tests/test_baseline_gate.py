@@ -452,6 +452,8 @@ class TornLedgerTest(unittest.TestCase):
         self.assertIn("refusal-tag: ambient-log-torn", text)
         self.assertIn("ambient log", text)
         self.assertIn("line 2", text)
+        self.assertIn("quarantine --from-line 2", text)      # recovery recipe names the tool
+        self.assertIn("--by <seat>", text)
 
     def test_a_ledger_stop_is_recorded_with_its_row_and_never_launches(self):
         # Every other stop stamps the watch log; this one used to print and return, leaving the

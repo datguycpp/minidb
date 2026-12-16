@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -498,3 +499,124 @@ class HorizonOutcomeSetTest(unittest.TestCase):
         finally:
             shutil.rmtree(directory)
 
+
+
+class QuarantineTest(unittest.TestCase):
+    """The ambient log's repair is a tool invocation: evidence kept, hash pinned, marker counted,
+    statistics blind to the marker, and the repair confirms itself by the reader's own green."""
+
+    TORN = b'{"t": 1, "load": 0.3'
+
+    def torn_log(self, last_age=300):
+        directory = tempfile.mkdtemp()
+        path = os.path.join(directory, "ambient.jsonl")
+        now = time.time()
+        with open(path, "w") as handle:
+            for index in range(3):
+                handle.write(json.dumps({"t": now - last_age - (2 - index) * 60,
+                                         "load": 0.30}) + "\n")
+            handle.write(self.TORN.decode())            # torn line 4, no newline
+        return directory, path
+
+    def test_quarantine_moves_the_tail_keeps_the_hash_and_appends_a_marker(self):
+        directory, path = self.torn_log(last_age=300)
+        try:
+            self.assertEqual(ambient_map.quarantine(path, 4, by="qa"), 0)
+            lines = open(path).read().splitlines()
+            self.assertEqual(len(lines), 4)             # 3 samples + quarantine marker
+            marker = json.loads(lines[-1])
+            self.assertEqual(marker["event"], "quarantine")
+            self.assertEqual(marker["from_line"], 4)
+            self.assertEqual(marker["by"], "qa")
+            self.assertEqual(marker["tail_sha256"], hashlib.sha256(self.TORN).hexdigest())
+            self.assertEqual(os.path.dirname(marker["to"]), directory)  # beside the log
+            with open(marker["to"], "rb") as handle:
+                self.assertEqual(handle.read(), self.TORN)
+            # statistics see samples only; provenance sees the marker
+            self.assertEqual(len(ambient_map.load_records(path)), 3)
+            self.assertEqual(ambient_map.quarantine_counts(path),
+                             {"quarantines": 1, "verified": 1})
+        finally:
+            shutil.rmtree(directory)
+
+    def test_after_quarantine_the_strict_reader_is_green_again(self):
+        directory, path = self.torn_log()
+        try:
+            with self.assertRaises(ambient_map.PairRecordError):
+                ambient_map.load_records(path)
+            self.assertEqual(ambient_map.quarantine(path, 4, by="qa"), 0)
+            self.assertEqual(len(ambient_map.load_records(path)), 3)      # no refusal
+        finally:
+            shutil.rmtree(directory)
+
+    def test_a_sampler_still_writing_is_refused_with_age_and_threshold(self):
+        directory, path = self.torn_log(last_age=0)
+        try:
+            before = open(path, "rb").read()
+            captured = io.StringIO()
+            with contextlib.redirect_stdout(captured):
+                code = ambient_map.quarantine(path, 4, by="qa", interval=60, now=time.time() + 1)
+            self.assertEqual(code, 3)
+            self.assertIn("still writing", captured.getvalue())
+            self.assertIn("threshold 120s", captured.getvalue())
+            self.assertEqual(open(path, "rb").read(), before)
+            self.assertEqual([n for n in os.listdir(directory) if ".quarantine." in n], [])
+        finally:
+            shutil.rmtree(directory)
+
+    def test_from_line_past_the_end_or_a_parsing_line_moves_nothing(self):
+        directory, path = self.torn_log()
+        try:
+            before = open(path, "rb").read()
+            self.assertEqual(ambient_map.quarantine(path, 99, by="qa"), 3)   # past the end
+            self.assertEqual(ambient_map.quarantine(path, 2, by="qa"), 3)    # line 2 parses
+            self.assertEqual(ambient_map.quarantine(path, 4, by=None), 3)    # --by required
+            self.assertEqual(open(path, "rb").read(), before)
+            self.assertEqual([n for n in os.listdir(directory) if ".quarantine." in n], [])
+        finally:
+            shutil.rmtree(directory)
+
+    def test_a_drifted_or_missing_quarantine_file_counts_unverified_never_red(self):
+        directory, path = self.torn_log()
+        try:
+            ambient_map.quarantine(path, 4, by="qa")
+            marker = ambient_map.quarantine_events(path)[0]
+            self.assertEqual(ambient_map.quarantine_counts(path),
+                             {"quarantines": 1, "verified": 1})
+            with open(marker["to"], "ab") as handle:
+                handle.write(b"drift")
+            self.assertEqual(ambient_map.quarantine_counts(path),
+                             {"quarantines": 1, "verified": 0})
+            os.unlink(marker["to"])
+            self.assertEqual(ambient_map.quarantine_counts(path),
+                             {"quarantines": 1, "verified": 0})
+        finally:
+            shutil.rmtree(directory)
+
+    def test_the_quarantine_subcommand_is_the_repair_path(self):
+        directory, path = self.torn_log()
+        try:
+            captured = io.StringIO()
+            with contextlib.redirect_stdout(captured):
+                code = ambient_map.main(["quarantine", "--from-line", "4", "--by", "research",
+                                         "--log", path])
+            self.assertEqual(code, 0)
+            self.assertIn("re-run the ritual", captured.getvalue())
+            self.assertEqual(len(ambient_map.load_records(path)), 3)
+        finally:
+            shutil.rmtree(directory)
+
+    def test_verify_line_counts_quarantines_and_verified(self):
+        directory, path = self.torn_log()
+        try:
+            ambient_map.quarantine(path, 4, by="qa")
+            original = ambient_map.DEFAULT_LOG
+            ambient_map.DEFAULT_LOG = path
+            import verify
+            try:
+                line = verify.quarantine_line()
+            finally:
+                ambient_map.DEFAULT_LOG = original
+            self.assertIn("quarantines: 1, verified: 1", line)
+        finally:
+            shutil.rmtree(directory)

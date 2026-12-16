@@ -1064,7 +1064,15 @@ def main(argv=None):
     try:
         return _main(argv)
     except AmbientLogRefusal as error:
-        return refuse("ambient-log-torn", "ambient log: REFUSED — %s" % error)
+        found = re.search(r"line (\d+)", str(error))
+        line = found.group(1) if found else "<line>"
+        return refuse("ambient-log-torn",
+                      "ambient log: REFUSED — %s\n"
+                      "  recovery: stop the sampler, confirm line %s, then quarantine the torn tail "
+                      "(never delete it): python3 tools/ambient_map.py quarantine --from-line %s "
+                      "--by <seat>. It writes <ambient log>.quarantine.<stamp> beside the log, stamps "
+                      "tail_sha256 and a quarantine marker, then truncates. Re-run the ritual — the "
+                      "refusal's absence is the confirmation." % (error, line, line))
 
 
 if __name__ == "__main__":

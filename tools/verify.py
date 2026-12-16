@@ -134,6 +134,20 @@ def audit_line():
         return "  audit  UNREADABLE (%s)" % error
 
 
+def quarantine_line():
+    """`quarantines: K, verified: J` -- quarantine markers in the ambient log and how many
+    quarantine files still hash to their stamped tail_sha256. Loud-pending, never a red: a drifted
+    or missing tail counts as unverified (the bytes are gone; the count is the finding)."""
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import ambient_map
+        counts = ambient_map.quarantine_counts(ambient_map.DEFAULT_LOG)
+        return "  quarantine  quarantines: %d, verified: %d" % (counts["quarantines"],
+                                                               counts["verified"])
+    except Exception as error:
+        return "  quarantine  UNREADABLE (%s)" % error
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--iterations", type=int, default=100,
@@ -175,6 +189,7 @@ def main():
         print("  %-6s %-4s %-52s %6.1fs"
               % (name, status, result["counts"][:52], result["seconds"]))
     print(audit_line())
+    print(quarantine_line())
     print("-" * 78)
     print("  RESULT: %s  (%d/%d stages)%s"
           % ("PASS" if not failed else "FAIL", passed, len(results),

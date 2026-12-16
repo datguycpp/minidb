@@ -23,6 +23,7 @@ Report mode is pure arithmetic over the log, so any seat can re-derive it from t
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -155,10 +156,15 @@ def load_records(path):
     The ambient log feeds the mode gate (every spend consults it) and yes_runs/coverage (the nightly
     sentence and staleness gate). A torn line skipped silently would mean exact counts printed over
     thinned data — refuse with path and line number instead.
+
+    Samples only: event lines (quarantine markers) are provenance, invisible to the statistics — a
+    marker has no "load" and must never reach the mode gate or the counts. Use `quarantine_events`
+    for the markers.
     """
     records = load_jsonl(path, "ambient log")
-    records.sort(key=lambda item: item["t"])
-    return records
+    samples = [item for item in records if "load" in item]
+    samples.sort(key=lambda item: item["t"])
+    return samples
 
 
 def binomial_cdf(k, n, p):
@@ -986,8 +992,154 @@ def modes(path, target=TARGET_LOAD, band=BAND, share=MODE_SHARE, max_age=MAX_AGE
     return 0
 
 
+QUARANTINE_CADENCE = 60      # seconds between sampler writes; the quiet check is 2 x this
+
+
+def quarantine_events(path=DEFAULT_LOG):
+    """Every quarantine marker in the ambient log, in log order (provenance, not samples)."""
+    return [item for item in load_jsonl(path, "ambient log")
+            if item.get("event") == "quarantine"]
+
+
+def quarantine_counts(path=DEFAULT_LOG):
+    """`quarantines: K, verified: J` -- markers stamped in the log and how many quarantine files
+    still hash to their stamped tail_sha256. A missing or drifted artifact counts as unverified:
+    the bytes are gone, no appended record restores them, and the count is the finding
+    (loud-pending, never a red)."""
+    events = quarantine_events(path)
+    verified = 0
+    for event in events:
+        try:
+            with open(event.get("to") or "", "rb") as handle:
+                digest = hashlib.sha256(handle.read()).hexdigest()
+        except OSError:
+            continue
+        if digest == event.get("tail_sha256"):
+            verified += 1
+    return {"quarantines": len(events), "verified": verified}
+
+
+def quarantine(path, from_line, by, force=False, interval=QUARANTINE_CADENCE, now=None):
+    """Move a torn tail out of the ambient log -- evidence kept, marker stamped, then truncate.
+
+    Order is the whole safety argument: quarantine file written, fsynced and sha-verified FIRST;
+    truncation second; the marker third. A crash before truncation leaves the status quo (the log
+    still refuses, the repair is retryable); a crash after it leaves the evidence already on disk.
+    The repair is a tool invocation, never hand-edited JSON, so a malformed marker cannot re-tear
+    the log the repair just fixed. Returns 0 on success, 3 on a named refusal.
+    """
+    now = time.time() if now is None else now
+    if not by:
+        print("ambient_map quarantine: REFUSED — --by <seat> is required: a quarantine marker is "
+              "provenance of a repair and names who performed it.")
+        return 3
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except OSError as error:
+        print("ambient_map quarantine: REFUSED — cannot read %s (%s)" % (path, error))
+        return 3
+    lines = raw.splitlines(keepends=True)
+    if from_line < 1 or from_line > len(lines):
+        print("ambient_map quarantine: REFUSED — from-line %d is outside the file (%d line(s)); "
+              "nothing moved" % (from_line, len(lines)))
+        return 3
+    for number in range(1, from_line):
+        try:
+            json.loads(lines[number - 1].decode("utf-8", "replace"))
+        except ValueError:
+            print("ambient_map quarantine: REFUSED — line %d is already unparsable; the first torn "
+                  "line is %d, not %d; nothing moved" % (number, number, from_line))
+            return 3
+    try:
+        json.loads(lines[from_line - 1].decode("utf-8", "replace"))
+    except ValueError:
+        pass
+    else:
+        print("ambient_map quarantine: REFUSED — line %d parses; nothing to quarantine there"
+              % from_line)
+        return 3
+    last_t = None
+    for number in range(1, from_line):
+        entry = json.loads(lines[number - 1].decode("utf-8", "replace"))
+        if "load" in entry and "t" in entry:
+            last_t = entry["t"]
+    if last_t is not None:
+        age = now - last_t
+        threshold = 2 * interval
+        if age < threshold and not force:
+            print("ambient_map quarantine: REFUSED — the sampler is probably still writing: last "
+                  "sample age %.1fs < threshold %ds (2 x %ds cadence). Stop the sampler, then run "
+                  "again (or --force only after confirming it is dead)."
+                  % (age, threshold, interval))
+            return 3
+    tail = b"".join(lines[from_line - 1:])
+    digest = hashlib.sha256(tail).hexdigest()
+    stamp = time.strftime("%Y%m%dT%H%M%S", time.localtime(now))
+    base = os.path.abspath(path)
+    folder = os.path.dirname(base)
+    target = os.path.join(folder, "%s.quarantine.%s" % (os.path.basename(base), stamp))
+    suffix = 1
+    while os.path.exists(target):
+        target = os.path.join(folder, "%s.quarantine.%s-%d"
+                              % (os.path.basename(base), stamp, suffix))
+        suffix += 1
+    with open(target, "wb") as handle:
+        handle.write(tail)
+        handle.flush()
+        os.fsync(handle.fileno())
+    with open(target, "rb") as handle:
+        if hashlib.sha256(handle.read()).hexdigest() != digest:
+            print("ambient_map quarantine: REFUSED — quarantine file %s does not hash to the tail "
+                  "just written; live log untouched" % target)
+            return 3
+    keep = len(b"".join(lines[:from_line - 1]))
+    with open(path, "r+b") as handle:
+        handle.truncate(keep)
+        handle.flush()
+        os.fsync(handle.fileno())
+    marker = {"t": now, "event": "quarantine", "from_line": from_line, "to": target,
+              "tail_sha256": digest, "by": by}
+    with open(path, "a") as handle:
+        handle.write(json.dumps(marker) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    print("ambient_map quarantine: from-line %d -> %d line(s) kept; tail (%d byte(s)) moved to %s "
+          "tail_sha256=%s; marker stamped by=%s" % (from_line, from_line - 1, len(tail), target,
+                                                    digest, by))
+    print("ambient_map quarantine: re-run the ritual (--modes / horizon) — the refusal's absence "
+          "is the confirmation.")
+    return 0
+
+
+def quarantine_cli(argv):
+    from_line, by, path, force = None, None, DEFAULT_LOG, False
+    interval = QUARANTINE_CADENCE
+    for index, arg in enumerate(argv):
+        if arg == "--from-line" and index + 1 < len(argv):
+            try:
+                from_line = int(argv[index + 1])
+            except ValueError:
+                print("ambient_map quarantine: REFUSED — --from-line takes a line number")
+                return 3
+        elif arg == "--by" and index + 1 < len(argv):
+            by = argv[index + 1]
+        elif arg == "--log" and index + 1 < len(argv):
+            path = os.path.expanduser(argv[index + 1])
+        elif arg == "--force":
+            force = True
+        elif arg == "--interval" and index + 1 < len(argv):
+            interval = int(argv[index + 1])
+    if from_line is None:
+        print("ambient_map quarantine: REFUSED — --from-line N is required")
+        return 3
+    return quarantine(path, from_line, by, force=force, interval=interval)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "quarantine":
+        return quarantine_cli(argv[1:])
     path, interval, duration = DEFAULT_LOG, 5, 600
     sampling = reporting = synthetic = modes_flag = False
     rate_bar = None

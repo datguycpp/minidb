@@ -5166,6 +5166,28 @@ Nothing above the first entry was edited in the move.
   and `test_a_torn_ambient_line_refuses_the_harness_with_its_tag` (harness exit 6, prints
   `refusal-tag: ambient-log-torn` and `line 2`). Live `--modes` unchanged. Suite **743 OK (1 skipped)**;
   `make verify` PASS 5/5.
+  **The ambient-log repair is mechanical, evidenced and counted.** Quarantine markers are records in
+  the ambient log itself: `{"t", "event": "quarantine", "from_line", "to", "tail_sha256", "by"}`;
+  `quarantine_events(path)` reads them, and `load_records` now returns **samples only** (`"load" in
+  item`) so a marker never reaches the mode gate, `yes_runs` or coverage (before this fold
+  `trailing_state` read `record["load"]` bare and a marker would KeyError inside the gate the repair
+  restores). The repair is `ambient_map.py quarantine --from-line N --by <seat>` (also `--log`,
+  `--force`, `--interval`), implemented as `ambient_map.quarantine`: refuses without `--by`; refuses
+  when `from_line` is outside the file, when an earlier line is already unparsable (naming the real
+  first torn line), when line N parses, or when the last sample's age is under 2 x cadence (naming
+  age and threshold); quarantine path is derived beside the log (`<log>.quarantine.<stamp>`); order
+  is quarantine file written + fsynced + re-read sha-verified FIRST, truncation second, marker third;
+  the tail's sha256 is stamped in the marker and printed; success prints line numbers, path, sha and
+  ends with "re-run the ritual — the refusal's absence is the confirmation". The harness's
+  `ambient-log-torn` refusal now carries the recipe (stop sampler, confirm line, `quarantine
+  --from-line N --by <seat>`, re-run ritual). `verify.quarantine_line()` prints
+  `  quarantine  quarantines: K, verified: J` on every ritual (count checked against the stamped
+  `tail_sha256`; missing or drifted counts unverified — loud-pending, never a red). Tests:
+  `QuarantineTest` (7 cases: move+hash+marker, strict reader green after repair, sampler-still-writing
+  refusal with age/threshold, out-of-file/parses/no-by refuse moving nothing, drifted/missing counts
+  unverified, CLI path, verify line counts), harness torn test asserts the recipe names the tool.
+  Live verify line shows `quarantines: 0, verified: 0`. Suite **750 OK (1 skipped)**;
+  `make verify` PASS 5/5.
   **Join integrity: orphans counted, digests bound.** `audit_chain_problems` now takes
   `ledger_rows(path)` = `[(entry, sha256(raw line bytes, newline stripped))]` -- the canonical digest is
   the stored bytes, never a re-serialisation (key order/separators/float format would hash a different
