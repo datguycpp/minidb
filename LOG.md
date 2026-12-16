@@ -5144,6 +5144,15 @@ Nothing above the first entry was edited in the move.
   causal stops -> `measured-unjudged (ledger-refused, comparator-pending)` (all named, no silent tie-break).
   Live `--modes` unchanged: both rows `measured-unjudged` untagged (no causal stop in the live log).
   Suite **740 OK (1 skipped)**.
+  **Strict parse for the two ledgers the causal rule reads.** `load_jsonl(path, label)` is the one
+  strict reader (path + line number, `PairRecordError`, never a skip); `load_pair_record` now calls it,
+  and the watch-log/attempt-log readers route through it: `forward_counts` (both logs), `stop_entries`,
+  `measured_windows`. A torn line skipped silently is directional evidence loss -- a dropped series
+  window removes the evidence that made a stop causal and the sentence falls back to bare
+  `measured-unjudged` with the cause unread in the log. Torn-line case added to the enumeration
+  (`test_a_torn_watch_or_attempt_line_is_refused_not_an_untagged_sentence`): a torn watch line 3 raises
+  `watch log ... line 3`, a torn attempt line 2 raises `attempt log ... line 2`, from `horizon_status`
+  itself. Live `--modes` unchanged. Suite **741 OK (1 skipped)**; `make verify` PASS 5/5.
   **Join integrity: orphans counted, digests bound.** `audit_chain_problems` now takes
   `ledger_rows(path)` = `[(entry, sha256(raw line bytes, newline stripped))]` -- the canonical digest is
   the stored bytes, never a re-serialisation (key order/separators/float format would hash a different

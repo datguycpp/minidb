@@ -342,6 +342,38 @@ class HorizonOutcomeSetTest(unittest.TestCase):
         finally:
             shutil.rmtree(directory)
 
+    def test_a_torn_watch_or_attempt_line_is_refused_not_an_untagged_sentence(self):
+        # A torn line skipped silently is directional evidence loss: a dropped series window removes
+        # the evidence that made a stop causal, and the sentence falls back to bare
+        # measured-unjudged with the cause unread in the log. Refuse with the line number instead.
+        row_id = "gate3:d89f689+:0.38"
+        now = time.time()
+        watch = [{"row": row_id, "action": "launch"},
+                 {"row": row_id, "action": "stop", "reason": "ledger-refused",
+                  "t": now - 60, "t_end": now}]
+        attempts = [{"comparator": row_id, "values": [1.0, 1.1],
+                     "t_start": now - 90, "t_end": now - 30}]
+        directory, paths = self.build(self.fresh_ambient(), watch, attempts)
+        try:
+            with open(paths["watch.jsonl"], "a") as handle:
+                handle.write('{"row": "gate3:d89f689+:0.38", "action": "sto')   # torn line 3
+            with self.assertRaises(ambient_map.PairRecordError) as caught:
+                self.horizon(paths)
+            self.assertIn("watch log", str(caught.exception))
+            self.assertIn("line 3", str(caught.exception))
+            # restore the watch log, tear the attempt log instead
+            with open(paths["watch.jsonl"], "w") as handle:
+                for line in watch:
+                    handle.write(json.dumps(line) + "\n")
+            with open(paths["attempts.jsonl"], "a") as handle:
+                handle.write('{"comparator": "gate3:d89f689+:0.38", "valu')     # torn line 2
+            with self.assertRaises(ambient_map.PairRecordError) as caught:
+                self.horizon(paths)
+            self.assertIn("attempt log", str(caught.exception))
+            self.assertIn("line 2", str(caught.exception))
+        finally:
+            shutil.rmtree(directory)
+
     def test_forwards_without_measurement_reads_instrument_unable(self):
         watch = [{"row": "gate3:d89f689+:0.38", "action": "launch"},
                  {"row": "gate3:d89f689+:0.38", "action": "invoked", "exit": 1}]

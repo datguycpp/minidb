@@ -113,35 +113,17 @@ def forward_counts(watch_log=WATCH_LOG, attempt_log=ATTEMPT_LOG):
     surfaced by the horizon, never silently dropped.
     """
     forwards, returned, measured = {}, 0, {}
-    if os.path.exists(watch_log):
-        with open(watch_log) as handle:
-            for line in handle:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                action = entry.get("action")
-                row = entry.get("row", UNATTRIBUTED)
-                if action == "launch":
-                    forwards[row] = forwards.get(row, 0) + 1
-                elif action in ("launched", "measured", "invoked"):
-                    returned += 1
-    if os.path.exists(attempt_log):
-        with open(attempt_log) as handle:
-            for line in handle:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if entry.get("values"):
-                    key = attempt_identity(entry)
-                    measured[key] = measured.get(key, 0) + 1
+    for entry in load_jsonl(watch_log, "watch log"):
+        action = entry.get("action")
+        row = entry.get("row", UNATTRIBUTED)
+        if action == "launch":
+            forwards[row] = forwards.get(row, 0) + 1
+        elif action in ("launched", "measured", "invoked"):
+            returned += 1
+    for entry in load_jsonl(attempt_log, "attempt log"):
+        if entry.get("values"):
+            key = attempt_identity(entry)
+            measured[key] = measured.get(key, 0) + 1
     return forwards, sum(measured.values()), returned, measured
                             # interval. A file that stopped growing is indistinguishable from one nobody
                             # has checked yet, so a rate from a stale log is refused, not caveated.
@@ -676,8 +658,14 @@ class PairRecordError(Exception):
     """
 
 
-def load_pair_record(path):
-    """Every line of the durable pair record, or PairRecordError naming the line."""
+def load_jsonl(path, label):
+    """Every line of a JSONL ledger as parsed objects, or PairRecordError naming path and line.
+
+    One strict reader for every ledger the horizon reads. A torn line silently skipped is
+    directional evidence loss: a dropped series window removes the evidence that made a stop
+    causal and the sentence falls back to bare `measured-unjudged` with the cause unread in the log.
+    Refuse with the line number, never drop.
+    """
     entries = []
     if not path or not os.path.exists(path):
         return entries
@@ -689,9 +677,14 @@ def load_pair_record(path):
             try:
                 entries.append(json.loads(line))
             except ValueError as error:
-                raise PairRecordError("pair record %s line %d: %s — refusing rather than dropping a "
-                                      "line from a ledger that gates verdicts" % (path, number, error))
+                raise PairRecordError("%s %s line %d: %s — refusing rather than dropping a line "
+                                      "from a ledger the horizon reads" % (label, path, number, error))
     return entries
+
+
+def load_pair_record(path):
+    """Every line of the durable pair record, or PairRecordError naming the line."""
+    return load_jsonl(path, "pair record")
 
 
 def completed_pairs(pair_record):
@@ -712,24 +705,14 @@ def stop_entries(watch_log=WATCH_LOG):
     keeps each stop's own `t`/`t_end`; a branch that wants the last stop asks for it explicitly.
     """
     stops = {}
-    if not watch_log or not os.path.exists(watch_log):
-        return stops
-    with open(watch_log) as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue        # the watch log is a report input, not the verdict ledger
-            if entry.get("action") == "stop":
-                row = entry.get("row", UNATTRIBUTED)
-                stops.setdefault(row, []).append({
-                    "reason": entry.get("reason") or "unspecified",
-                    "t": entry.get("t"),
-                    "t_end": entry.get("t_end"),
-                })
+    for entry in load_jsonl(watch_log, "watch log"):
+        if entry.get("action") == "stop":
+            row = entry.get("row", UNATTRIBUTED)
+            stops.setdefault(row, []).append({
+                "reason": entry.get("reason") or "unspecified",
+                "t": entry.get("t"),
+                "t_end": entry.get("t_end"),
+            })
     return stops
 
 
@@ -765,22 +748,12 @@ def measured_windows(attempt_log=ATTEMPT_LOG):
     """Per-row windows of measured series: {row: [(t_start, t_end), ...]} from attempt records that
     carry values. Read against a stop's invocation window by `causal_stop_reasons`."""
     windows = {}
-    if not os.path.exists(attempt_log):
-        return windows
-    with open(attempt_log) as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
-            if entry.get("values"):
-                key = attempt_identity(entry)
-                start = entry.get("t_start", entry.get("t"))
-                end = entry.get("t_end", entry.get("t"))
-                windows.setdefault(key, []).append((start, end))
+    for entry in load_jsonl(attempt_log, "attempt log"):
+        if entry.get("values"):
+            key = attempt_identity(entry)
+            start = entry.get("t_start", entry.get("t"))
+            end = entry.get("t_end", entry.get("t"))
+            windows.setdefault(key, []).append((start, end))
     return windows
 
 
