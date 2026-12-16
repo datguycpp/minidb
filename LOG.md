@@ -5056,6 +5056,18 @@ Nothing above the first entry was edited in the move.
   frozen worktree was re-added with `git worktree prune && git worktree add /tmp/minidb-d89f689 d89f689`
   — engine sha256 73def349f36471bb8d04168a63b19fde177f53fd010626af6991c41b9c29d0a8, matching the pin --
   and `test_an_attempt_record_names_its_comparator`, which needs it, is green again.)
+  **The runner's launch vocabulary is complete** (`run_frozen_baseline.py`): absent worktree is its own
+  named refusal `frozen-worktree-absent` printing the exact recreation command and the expected engine
+  pin beside it (`git worktree add /tmp/minidb-d89f689 d89f689   then verify
+  engine_sha256=73def349f36471bb8d04168a63b19fde177f53fd010626af6991c41b9c29d0a8`, exit 6) instead of an
+  `unknown` HEAD; and a **dirty worktree refuses** (`WORKTREE DIRTY`, offending paths printed, exit 6)
+  via one `git status --porcelain` call (`dirty_paths`/`assert_clean`). That closes the breadth gap the
+  engine-only sha256 left: a drifted `storage.py` or an edited capture script at the right revision used
+  to pass both gates. Verified: CLI absent -> the message above and exit=6; full runner on the recreated
+  clean worktree with a stub script -> stamps print, engine sha matches, exit 0; tests
+  `test_an_absent_worktree_refuses_with_the_recreation_command_and_pin` and
+  `test_a_dirty_worktree_refuses_and_prints_the_paths`. The pin has now survived two recreations of the
+  /tmp worktree with zero hash incidents -- the argument for keeping it.
   **Join integrity: orphans counted, digests bound.** `audit_chain_problems` now takes
   `ledger_rows(path)` = `[(entry, sha256(raw line bytes, newline stripped))]` -- the canonical digest is
   the stored bytes, never a re-serialisation (key order/separators/float format would hash a different

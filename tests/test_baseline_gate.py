@@ -688,6 +688,34 @@ class FrozenEnginePinTest(unittest.TestCase):
             self.require().verify_engine(os.path.join(tempfile.mkdtemp(), "absent.py"), "c" * 64)
         self.assertEqual(caught.exception.code, 6)   # unverifiable never passes
 
+    def test_an_absent_worktree_refuses_with_the_recreation_command_and_pin(self):
+        module = self.require()
+        missing = os.path.join(tempfile.mkdtemp(), "minidb-pruned")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit) as caught:
+                module.main(["--worktree", missing])
+        self.assertEqual(caught.exception.code, 6)
+        text = err.getvalue()
+        self.assertIn("frozen-worktree-absent", text)
+        self.assertIn("git worktree add %s d89f689" % missing, text)
+        self.assertIn("engine_sha256=" + module.engine_pin(module.REPO, "d89f689"), text)
+
+    def test_a_dirty_worktree_refuses_and_prints_the_paths(self):
+        module = self.require()
+        directory = tempfile.mkdtemp()
+        subprocess.run(["git", "init", "-q", directory], check=True)
+        self.assertEqual(module.dirty_paths(directory), [])
+        with open(os.path.join(directory, "stray.py"), "w") as handle:
+            handle.write("x = 1\n")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit) as caught:
+                module.assert_clean(directory)
+        self.assertEqual(caught.exception.code, 6)
+        self.assertIn("WORKTREE DIRTY", err.getvalue())
+        self.assertIn("stray.py", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

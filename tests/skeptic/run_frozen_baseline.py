@@ -136,6 +136,29 @@ def revision(worktree):
         return "unknown"
 
 
+def dirty_paths(worktree):
+    """Uncommitted or untracked paths in the worktree, via git's own `status --porcelain`.
+
+    One call certifies every byte of the tree the leg measures; the engine sha256 stays the content
+    backstop for the one file that is the heart of it. `__pycache__` is gitignored, so imports the
+    runner itself performs do not trip it.
+    """
+    result = subprocess.run(["git", "-C", worktree, "status", "--porcelain"],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        return ["<git status failed: %s>" % (result.stderr.strip() or result.returncode)]
+    return [line for line in result.stdout.splitlines() if line.strip()]
+
+
+def assert_clean(worktree):
+    dirty = dirty_paths(worktree)
+    if dirty:
+        shown = "; ".join(dirty[:10]) + (" (+%d more)" % (len(dirty) - 10) if len(dirty) > 10 else "")
+        refuse("frozen-runner: WORKTREE DIRTY — %s carries uncommitted or untracked changes: %s. "
+               "A baseline from a dirty tree is a mixed-engine number under the frozen name."
+               % (worktree, shown))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0] or "")
     parser.add_argument("--worktree", default=os.environ.get("G6_WORKTREE", "/tmp/minidb-d89f689"))
@@ -154,11 +177,19 @@ def main(argv=None):
     args, forwarded = parser.parse_known_args(argv)
     worktree = os.path.abspath(args.worktree)
 
+    if not os.path.isdir(worktree):
+        # Named refusal, not an "unknown" HEAD: this artifact lives in /tmp and is pruned periodically
+        # by design. Print the exact recreation command beside the expected engine pin so recovery
+        # self-verifies in one step.
+        refuse("frozen-runner: frozen-worktree-absent — %s does not exist (tmp prune or fresh "
+               "checkout). Recreate: git worktree add %s %s   then verify engine_sha256=%s"
+               % (worktree, worktree, args.revision, engine_pin(REPO, args.revision)))
     found = revision(worktree)
     if not found.startswith(args.revision):
         refuse("frozen-runner: WORKTREE REVISION DRIFT — the row names %s, this worktree's "
                          "HEAD is %s. A worktree recreated at another commit must not answer to the "
                          "frozen name." % (args.revision, found))
+    assert_clean(worktree)
     print("frozen-runner: worktree=%s revision=%s" % (worktree, found), flush=True)
     print("frozen-runner: fixture=%s %s" % (LEGACY_TINY, deliver_fixture()), flush=True)
     engine = load_worktree(worktree)
