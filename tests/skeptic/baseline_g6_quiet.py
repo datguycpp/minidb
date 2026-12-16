@@ -86,8 +86,13 @@ INSTRUMENT_REFUSAL = 6   # distinct from 3/4 (gate refusals): the instrument can
                          # defect into 4,497 empty attempt records.
 
 
-def refuse(message):
+def refuse(tag, message):
+    """Exit 6 with its NAME. `tag` is this refusal's canonical machine name, emitted alone on its
+    own line (`refusal-tag: <tag>`) ahead of the prose: the harness and the watcher read that line,
+    so a pending comparator, a retired one, drift and an unknown identity are four causes, not one
+    number."""
     import sys as _sys
+    _sys.stderr.write("refusal-tag: %s\n" % tag)
     _sys.stderr.write(message + "\n")
     raise SystemExit(INSTRUMENT_REFUSAL)
 
@@ -138,18 +143,18 @@ def select_comparator(argv):
     if problem is not None:
         kind, detail = problem
         if kind == "pending":
-            refuse("baseline: comparator %s is PENDING — its target load %.2f is pre-registered "
+            refuse("comparator-pending", "baseline: comparator %s is PENDING — its target load %.2f is pre-registered "
                    "but no capture has been measured against it, so it has no ceiling to call. "
                    "Run the capture first; the live identity then follows the captured reading."
                    % (spec, detail))
         if kind == "retired":
-            refuse("baseline: comparator %s is retired — superseded by %s; name the "
+            refuse("comparator-retired", "baseline: comparator %s is retired — superseded by %s; name the "
                    "successor to call a capture against it" % (spec, detail))
         if kind == "drift":
-            refuse("baseline: COMPARATOR DRIFT — supplied %s, frozen identity is %s "
+            refuse("comparator-drift", "baseline: COMPARATOR DRIFT — supplied %s, frozen identity is %s "
                    "(load %.2f); refusing to measure against a typed number"
                    % (spec, detail, COMPARATORS[detail]["base_load"]))
-        refuse("baseline: unknown comparator %s — known identities: %s"
+        refuse("comparator-unknown", "baseline: unknown comparator %s — known identities: %s"
                % (spec, ", ".join(sorted(COMPARATORS))))
     entry = dict(entry)
     entry["identity"] = spec

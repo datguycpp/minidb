@@ -226,11 +226,14 @@ class HorizonOutcomeSetTest(unittest.TestCase):
             shutil.rmtree(directory)
 
     def test_every_refusal_tag_reaches_the_horizon_sentence(self):
-        # Standing check: a stop reason written by pair_watch must be spoken by the horizon, one
-        # case per tag the runner's refusals map to -- the watch log IS the carrier, and no tag may
-        # collapse back into "unexpected-exit-6" or an absence label.
-        for tag in ("frozen-worktree-absent", "worktree-dirty", "worktree-revision-drift",
-                    "engine-drift", "engine-unreadable", "mixed-subject"):
+        # Standing check, domain GENERATED not curated: walk the AST of exit 6's three writers for
+        # literal refuse("tag", ...) call sites (a missing file, non-literal tag or empty domain
+        # raises inside the helper), then assert every tag reaches the horizon sentence from a temp
+        # watch log. No tag may collapse into a number or an absence label.
+        import baseline_attempts
+        domain = baseline_attempts.refusal_tag_domain()
+        self.assertGreater(len(domain), 5)
+        for tag in sorted(domain):
             watch = [{"row": "gate3:d89f689+:0.38", "action": "stop", "reason": tag}]
             directory, paths = self.build(self.fresh_ambient(), watch, [])
             try:

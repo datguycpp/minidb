@@ -41,13 +41,18 @@ LEGACY_TINY = "/tmp/g6-tiny.db"
 FROZEN_REVISION = "d89f689"     # the revision every gate-3 row's identity names
 
 
-def refuse(message):
+def refuse(tag, message):
     """Exit 6: the harness's "this row cannot be run at all".
 
     Every refusal here is deterministic — a drifted worktree, an engine hash that is not the
     revision's, an unreadable engine, a mixed subject. Exit 6 stops the chain instead of letting the
     harness spend three attempts on a defect that retrying cannot change.
+
+    `tag` is the machine name of this refusal: emitted alone on its own line as
+    `refusal-tag: <tag>` (the structured line the harness and the watcher read) ahead of the prose.
+    One vocabulary, emitted at its origin.
     """
+    print("refusal-tag: %s" % tag, file=sys.stderr, flush=True)
     print(message, file=sys.stderr, flush=True)
     raise SystemExit(6)
 
@@ -68,7 +73,7 @@ def engine_pin(worktree, revision):
         blob = subprocess.run(["git", "-C", worktree, "show", "%s:minidb/engine.py" % revision],
                               capture_output=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError) as error:
-        refuse("frozen-runner: cannot read %s:minidb/engine.py from git (%s) — an engine "
+        refuse("engine-pin-unreadable", "frozen-runner: cannot read %s:minidb/engine.py from git (%s) — an engine "
                          "that cannot be pinned is not measurable under the frozen name"
                          % (revision, error))
     return hashlib.sha256(blob).hexdigest()
@@ -80,30 +85,30 @@ def verify_engine(path, expected):
         with open(path, "rb") as handle:
             actual = hashlib.sha256(handle.read()).hexdigest()
     except OSError as error:
-        refuse("frozen-runner: ENGINE UNREADABLE — expected sha256=%s, actual=<io error: %s>"
+        refuse("engine-unreadable", "frozen-runner: ENGINE UNREADABLE — expected sha256=%s, actual=<io error: %s>"
                          % (expected, error))
     if actual != expected:
-        refuse("frozen-runner: ENGINE DRIFT — expected sha256=%s, actual sha256=%s (%s)"
+        refuse("engine-drift", "frozen-runner: ENGINE DRIFT — expected sha256=%s, actual sha256=%s (%s)"
                          % (expected, actual, path))
     return actual
 
 
 def deliver_fixture():
     if not os.path.exists(FIXTURE):
-        refuse("frozen-runner: no committed fixture at %s" % FIXTURE)
+        refuse("fixture-absent", "frozen-runner: no committed fixture at %s" % FIXTURE)
     if identity(FIXTURE) != TINY_TUPLE:
-        refuse("frozen-runner: committed fixture is not the pinned one: %s"
+        refuse("fixture-drift", "frozen-runner: committed fixture is not the pinned one: %s"
                          % (identity(FIXTURE),))
     if os.path.abspath(FIXTURE) != os.path.abspath(LEGACY_TINY):
         shutil.copyfile(FIXTURE, LEGACY_TINY)
     if identity(LEGACY_TINY) != TINY_TUPLE:
-        refuse("frozen-runner: %s is not the pinned fixture after delivery" % LEGACY_TINY)
+        refuse("fixture-drift", "frozen-runner: %s is not the pinned fixture after delivery" % LEGACY_TINY)
     return TINY_TUPLE
 
 
 def load_worktree(worktree):
     if not os.path.isdir(os.path.join(worktree, "minidb")):
-        refuse("frozen-runner: %s has no minidb package" % worktree)
+        refuse("worktree-no-package", "frozen-runner: %s has no minidb package" % worktree)
     sys.path.insert(0, worktree)
     import minidb
     import minidb.engine
@@ -123,7 +128,7 @@ def load_worktree(worktree):
             locations.extend(getattr(module, "__path__", []))
     outside = [path for path in locations if not os.path.abspath(path).startswith(worktree)]
     if outside:
-        refuse("frozen-runner: mixed subject — these modules are not from the worktree: %s"
+        refuse("mixed-subject", "frozen-runner: mixed subject — these modules are not from the worktree: %s"
                          % outside)
     return minidb.engine.__file__
 
@@ -154,7 +159,7 @@ def assert_clean(worktree):
     dirty = dirty_paths(worktree)
     if dirty:
         shown = "; ".join(dirty[:10]) + (" (+%d more)" % (len(dirty) - 10) if len(dirty) > 10 else "")
-        refuse("frozen-runner: WORKTREE DIRTY — %s carries uncommitted or untracked changes: %s. "
+        refuse("worktree-dirty", "frozen-runner: WORKTREE DIRTY — %s carries uncommitted or untracked changes: %s. "
                "A baseline from a dirty tree is a mixed-engine number under the frozen name."
                % (worktree, shown))
 
@@ -181,12 +186,12 @@ def main(argv=None):
         # Named refusal, not an "unknown" HEAD: this artifact lives in /tmp and is pruned periodically
         # by design. Print the exact recreation command beside the expected engine pin so recovery
         # self-verifies in one step.
-        refuse("frozen-runner: frozen-worktree-absent — %s does not exist (tmp prune or fresh "
+        refuse("frozen-worktree-absent", "frozen-runner: frozen-worktree-absent — %s does not exist (tmp prune or fresh "
                "checkout). Recreate: git worktree add %s %s   then verify engine_sha256=%s"
                % (worktree, worktree, args.revision, engine_pin(REPO, args.revision)))
     found = revision(worktree)
     if not found.startswith(args.revision):
-        refuse("frozen-runner: WORKTREE REVISION DRIFT — the row names %s, this worktree's "
+        refuse("worktree-revision-drift", "frozen-runner: WORKTREE REVISION DRIFT — the row names %s, this worktree's "
                          "HEAD is %s. A worktree recreated at another commit must not answer to the "
                          "frozen name." % (args.revision, found))
     assert_clean(worktree)
@@ -200,7 +205,7 @@ def main(argv=None):
 
     script = args.script or os.path.join(worktree, "tests", "skeptic", "baseline_g6.py")
     if not os.path.exists(script):
-        refuse("frozen-runner: no script at %s" % script)
+        refuse("script-absent", "frozen-runner: no script at %s" % script)
     # Full stamp: the row's identity names two revisions plus the fixture pin, so the artifact has to
     # prove all three or the identity is half-asserted. `script=` is the revision of the file that
     # actually executed -- the worktree's copy, not HEAD's -- because a stamp naming a revision that did

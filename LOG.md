@@ -5080,6 +5080,27 @@ Nothing above the first entry was edited in the move.
   `test_every_refusal_tag_reaches_the_horizon_sentence` (one temp-log case per tag),
   `test_a_harness_refusal_tag_lands_in_the_stop_record` (poll against a stubbed exit-6 harness),
   and the tag mapping test. Suite **735 OK (1 skipped)**.
+  **Form (b): the tag is emitted at its origin, the mapping is deleted, and the standing check generates
+  its domain by AST.** The curated list and the regex-over-prose mapping are gone. `refuse(tag, message)`
+  in the frozen runner and in the capture now prints **`refusal-tag: <tag>` alone on its own line** ahead
+  of the prose; exit 6's third writer, the harness, has `refuse("ledger-refused", ...)` and
+  `refuse("emission-rule-not-frozen", ...)` printing the same line, plus `relay_refusal` which passes the
+  child's tag up (`instrument-refused` fallback when no structured line was read). Extraction is one
+  anchored regex `^refusal-tag: ([a-z0-9-]+)\s*$` (multiline): `baseline_attempts.refusal_tag_from` and
+  `pair_watch.REFUSAL_TAG_LINE` -- pinned by `test_the_structured_refusal_line_is_parsed_anchored` and by
+  `test_the_emitted_structured_line_parses_back_to_its_tag` (real runner refusal -> tag read back).
+  `refusal_tag_domain()` walks the three writers' ASTs for literal `refuse("tag", ...)` call sites and
+  **raises** on a missing/unparseable writer, a non-literal tag, or an empty domain; it yields **17
+  tags**: `comparator-drift`, `comparator-pending`, `comparator-retired`, `comparator-unknown`,
+  `emission-rule-not-frozen`, `engine-drift`, `engine-pin-unreadable`, `engine-unreadable`,
+  `fixture-absent`, `fixture-drift`, `frozen-worktree-absent`, `ledger-refused`, `mixed-subject`,
+  `script-absent`, `worktree-dirty`, `worktree-no-package`, `worktree-revision-drift`.
+  `test_every_refusal_tag_reaches_the_horizon_sentence` now iterates that generated domain;
+  `test_the_refusal_tag_domain_is_generated_from_the_three_writers` pins generation; and
+  `test_a_refusal_without_the_structured_line_falls_to_the_named_catch` pins the `instrument-refused`
+  catch (tagless output -> catch, a state that names itself). Verified: CLI absent refusal prints
+  `refusal-tag: frozen-worktree-absent` then the prose + recreation command. Suite **738 OK (1 skipped)**;
+  `make verify` PASS 5/5 (738 tests).
   **Join integrity: orphans counted, digests bound.** `audit_chain_problems` now takes
   `ledger_rows(path)` = `[(entry, sha256(raw line bytes, newline stripped))]` -- the canonical digest is
   the stored bytes, never a re-serialisation (key order/separators/float format would hash a different

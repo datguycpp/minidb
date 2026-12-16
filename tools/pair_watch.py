@@ -35,6 +35,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 import ambient_map  # noqa: E402
 
+# The structured line every exit-6 writer emits: `refusal-tag: <tag>` alone on its own line. One
+# anchored extractor, three producers (frozen runner, capture, harness) -- never a regex over prose.
+REFUSAL_TAG_LINE = re.compile(r"^refusal-tag: ([a-z0-9-]+)\s*$", re.MULTILINE)
+
 AMBIENT = os.path.expanduser("~/.minidb-ambient.jsonl")
 WATCH_LOG = os.path.expanduser("~/.minidb-pair-watch.jsonl")
 # Same path, same rule: quarantine lives in ~/.minidb-quarantine/, never beside the live record.
@@ -156,7 +160,7 @@ def poll(spec, base, tolerance, dry_run=False, watch_log=WATCH_LOG):
     # unknown identity). Deterministic, so a watcher that retries turns a one-second defect into thousands of
     # empty records -- it must STOP, and exit 0 so the supervisor does not restart it into the same wall.
     if result.returncode == 6:
-        match = re.search(r"tag=([a-z0-9-]+)", output)
+        match = REFUSAL_TAG_LINE.search(output)
         reason = match.group(1) if match else "instrument-refused"
         detail = next((line.strip() for line in output.splitlines() if "INSTRUMENT REFUSED" in line
                        or "frozen-runner:" in line), "")

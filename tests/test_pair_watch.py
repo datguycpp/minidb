@@ -127,18 +127,19 @@ class PairWatchTest(unittest.TestCase):
         self.assertIn("rev", entry)
 
     def test_a_harness_refusal_tag_lands_in_the_stop_record(self):
-        # The harness prints `tag=<...>` on an exit-6 refusal; the watcher's stop line carries it as
-        # its reason (and keeps the runner's line as detail) instead of collapsing every refusal
-        # into `unexpected-exit-6` / `instrument-refused`.
+        # Exit 6's writers emit `refusal-tag: <tag>` alone on its own line; the watcher's stop line
+        # carries it as its reason (and keeps the prose line as detail) instead of collapsing every
+        # refusal into `unexpected-exit-6` / `instrument-refused`.
         log = self.watch_log()
         path = self.ambient([(self.now - 300 + i * 5, 0.35) for i in range(60)])
         original_ambient, original_run = pair_watch.AMBIENT, pair_watch.subprocess.run
 
         class Done:
             returncode = 6
-            stdout = ("attempt 1: INSTRUMENT REFUSED (exit 6) tag=frozen-worktree-absent — the capture "
-                      "cannot run this row at all. frozen-runner: frozen-worktree-absent — "
-                      "/tmp/minidb-d89f689 does not exist (tmp prune or fresh checkout).")
+            stdout = ("refusal-tag: frozen-worktree-absent\n"
+                      "attempt 1: INSTRUMENT REFUSED (exit 6) — the capture cannot run this row at "
+                      "all. frozen-runner: frozen-worktree-absent — /tmp/minidb-d89f689 does not "
+                      "exist (tmp prune or fresh checkout).\n")
             stderr = ""
 
         pair_watch.AMBIENT = path
@@ -154,6 +155,29 @@ class PairWatchTest(unittest.TestCase):
         stop = [row for row in rows if row.get("action") == "stop"][-1]
         self.assertEqual(stop["reason"], "frozen-worktree-absent")
         self.assertIn("frozen-runner:", stop.get("detail", ""))
+
+    def test_a_refusal_without_the_structured_line_falls_to_the_named_catch(self):
+        # A future exit-6 writer outside refuse() is the one thing generation cannot foresee: it
+        # lands in `instrument-refused`, a catch that names its own state rather than a dead branch.
+        log = self.watch_log()
+        path = self.ambient([(self.now - 300 + i * 5, 0.35) for i in range(60)])
+        original_ambient, original_run = pair_watch.AMBIENT, pair_watch.subprocess.run
+
+        class Done:
+            returncode = 6
+            stdout = "something refused with no structured line (tag=not-a-line)\n"
+            stderr = ""
+
+        pair_watch.AMBIENT = path
+        pair_watch.subprocess.run = lambda *args, **kwargs: Done()
+        try:
+            base, tol = pair_watch.row_band("gate3:d89f689+:0.38")
+            pair_watch.poll("gate3:d89f689+:0.38", base, tol, dry_run=False, watch_log=log)
+        finally:
+            pair_watch.AMBIENT, pair_watch.subprocess.run = original_ambient, original_run
+        with open(log) as handle:
+            stop = [json.loads(line) for line in handle if line.strip()][-1]
+        self.assertEqual(stop["reason"], "instrument-refused")
 
     def test_a_measured_baseline_also_blocks_a_relaunch(self):
         # The half-pair rule read backwards: a baseline-only pair is spend already made, so re-entering the
