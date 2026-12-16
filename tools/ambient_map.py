@@ -150,16 +150,13 @@ def sample(path, interval):
 
 
 def load_records(path):
-    records = []
-    with open(path) as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                records.append(json.loads(line))
-            except ValueError:
-                continue
+    """The ambient log, read by the same strict reader as every other ledger the machinery reads.
+
+    The ambient log feeds the mode gate (every spend consults it) and yes_runs/coverage (the nightly
+    sentence and staleness gate). A torn line skipped silently would mean exact counts printed over
+    thinned data — refuse with path and line number instead.
+    """
+    records = load_jsonl(path, "ambient log")
     records.sort(key=lambda item: item["t"])
     return records
 

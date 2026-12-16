@@ -5153,6 +5153,19 @@ Nothing above the first entry was edited in the move.
   (`test_a_torn_watch_or_attempt_line_is_refused_not_an_untagged_sentence`): a torn watch line 3 raises
   `watch log ... line 3`, a torn attempt line 2 raises `attempt log ... line 2`, from `horizon_status`
   itself. Live `--modes` unchanged. Suite **741 OK (1 skipped)**; `make verify` PASS 5/5.
+  **The sixth reader: the ambient log goes through `load_jsonl` too, and the harness has a tag at
+  origin for it.** `load_records` routes through `load_jsonl(path, "ambient log")` -- the ambient log
+  feeds the mode gate (every spend consults it) and yes_runs/coverage (nightly sentence, staleness
+  gate), so a torn line now refuses with path and line (`ambient log ... line 1441`) instead of sitting
+  under exact printed counts. The harness's pre-gate reads the ambient log via `mode_state`; that
+  catches `PairRecordError`, raises `AmbientLogRefusal`, and `main` (now a wrapper over `_main`) returns
+  `refuse("ambient-log-torn", "ambient log: REFUSED — ...")`; `horizon_status(AMBIENT)`'s ambient error
+  takes the same path. The generated domain grows by one mechanically: **18 writer tags** (`ambient-log-torn`
+  included) + 3 seam catches = **21 reasons**, enumeration 21 x 7 = 147 cases. Tests:
+  `test_a_torn_ambient_line_is_refused_with_its_line_number` (horizon raises `ambient log ... line 1441`)
+  and `test_a_torn_ambient_line_refuses_the_harness_with_its_tag` (harness exit 6, prints
+  `refusal-tag: ambient-log-torn` and `line 2`). Live `--modes` unchanged. Suite **743 OK (1 skipped)**;
+  `make verify` PASS 5/5.
   **Join integrity: orphans counted, digests bound.** `audit_chain_problems` now takes
   `ledger_rows(path)` = `[(entry, sha256(raw line bytes, newline stripped))]` -- the canonical digest is
   the stored bytes, never a re-serialisation (key order/separators/float format would hash a different

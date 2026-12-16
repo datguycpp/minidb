@@ -229,7 +229,7 @@ class HorizonOutcomeSetTest(unittest.TestCase):
         # Standing check, total over branches x reasons x log shapes. Domain GENERATED not curated:
         # walk the AST of exit 6's three writers for literal refuse("tag", ...) call sites (a
         # missing file, non-literal tag or empty domain raises inside the helper), then for every
-        # one of the 20 reasons (17 tags + 3 seam catches) build every reachable state shape and
+        # one of the 21 reasons (18 tags + 3 seam catches) build every reachable state shape and
         # assert what its sentence must carry:
         #   zero-forward / forwards-positive: the tag names the cause (last stop);
         #   measured-unjudged causal: tagged when the stop window holds the measured series;
@@ -253,7 +253,7 @@ class HorizonOutcomeSetTest(unittest.TestCase):
             return entry
 
         reasons = sorted(domain | set(baseline_attempts.REFUSAL_SEAM_CATCHES))
-        self.assertEqual(len(reasons), 20)
+        self.assertEqual(len(reasons), 21)      # 18 writer tags (incl. ambient-log-torn) + 3 catches
         for tag in reasons:
             cases = (
                 # zero-forward: the tag names the stand-down
@@ -371,6 +371,21 @@ class HorizonOutcomeSetTest(unittest.TestCase):
                 self.horizon(paths)
             self.assertIn("attempt log", str(caught.exception))
             self.assertIn("line 2", str(caught.exception))
+        finally:
+            shutil.rmtree(directory)
+
+    def test_a_torn_ambient_line_is_refused_with_its_line_number(self):
+        # The ambient log is the sixth reader: mode gate (every spend consults it) and yes_runs /
+        # coverage (nightly sentence, staleness gate). A torn line is refused with path and line,
+        # never skipped into thinned exact counts.
+        directory, paths = self.build(self.fresh_ambient(), [], [])
+        try:
+            with open(paths["ambient.jsonl"], "a") as handle:
+                handle.write('{"t": 1, "load": 0.')      # torn line 1441
+            with self.assertRaises(ambient_map.PairRecordError) as caught:
+                self.horizon(paths)
+            self.assertIn("ambient log", str(caught.exception))
+            self.assertIn("line 1441", str(caught.exception))
         finally:
             shutil.rmtree(directory)
 

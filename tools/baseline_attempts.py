@@ -476,6 +476,10 @@ def revision():
         return "unknown"
 
 
+class AmbientLogRefusal(Exception):
+    """A torn ambient log line: the mode gate / nightly counts cannot be computed over thinned data."""
+
+
 def mode_state(base=None, tolerance=None):
     """The mode flag: a precondition for the harness even starting its wait.
 
@@ -486,9 +490,13 @@ def mode_state(base=None, tolerance=None):
     """
     sys.path.insert(0, os.path.join(REPO, "tools"))
     import ambient_map
-    if base is None or tolerance is None:
-        return ambient_map.trailing_state(AMBIENT)
-    return ambient_map.trailing_state(AMBIENT, target=base, band=tolerance)
+    try:
+        if base is None or tolerance is None:
+            return ambient_map.trailing_state(AMBIENT)
+        return ambient_map.trailing_state(AMBIENT, target=base, band=tolerance)
+    except ambient_map.PairRecordError as error:
+        # A torn ambient line: the gate cannot be evaluated over thinned data. Named at origin.
+        raise AmbientLogRefusal(str(error))
 
 
 def wait_for_comparable(cap_seconds, base, tolerance, poll=15):
@@ -665,7 +673,7 @@ def run_attempt(number, comparator, sidecar=None, leg="baseline"):
     return record, text
 
 
-def main(argv=None):
+def _main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     simulate, no_wait, comparator, subject_comparator = None, False, None, None
     wait_cap = 3600
@@ -704,7 +712,12 @@ def main(argv=None):
           % (max(0.0, base - tolerance), base + tolerance, state["state"], 100 * state["share"],
              state["n"]))
     if state["state"] != "yes":
-        horizon = ambient_map.horizon_status(AMBIENT)
+        try:
+            horizon = ambient_map.horizon_status(AMBIENT)
+        except ambient_map.PairRecordError as error:
+            if "ambient log" in str(error):
+                raise AmbientLogRefusal(str(error))
+            raise
         print("horizon: days_left=%.2f sampler=%s coverage=%.1fh largest_gap=%.1fh%s"
               % (horizon["days_left"], "live" if horizon["live"] else "STALE", horizon["coverage_h"],
                  horizon["largest_gap_h"] or 0.0,
@@ -1044,6 +1057,14 @@ def main(argv=None):
         # writer speaks the same structured tag line as the runner and the capture).
         return refuse("emission-rule-not-frozen", "verdict withheld — %s" % emission_refused)
     return 0
+
+
+def main(argv=None):
+    """Entry point: a torn ambient log refuses with its own tag at origin (exit 6), not a traceback."""
+    try:
+        return _main(argv)
+    except AmbientLogRefusal as error:
+        return refuse("ambient-log-torn", "ambient log: REFUSED — %s" % error)
 
 
 if __name__ == "__main__":

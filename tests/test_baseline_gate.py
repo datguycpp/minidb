@@ -436,6 +436,23 @@ class TornLedgerTest(unittest.TestCase):
         with self.assertRaises(ambient_map.PairRecordError):
             ambient_map.completed_pairs(self.torn())
 
+    def test_a_torn_ambient_line_refuses_the_harness_with_its_tag(self):
+        # The harness's pre-gate reads the ambient log through the same strict reader: a torn line
+        # exits 6 with the tag at origin (ambient-log-torn), not a traceback or a thinned gate.
+        directory = tempfile.mkdtemp()
+        ambient = os.path.join(directory, "ambient.jsonl")
+        with open(ambient, "w") as handle:
+            handle.write(json.dumps({"t": time.time(), "load": 0.30}) + "\n")
+            handle.write('{"t": 1, "load": 0.')       # torn line 2
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            code = baseline_attempts.main(["--simulate", "0", "--ambient", ambient])
+        self.assertEqual(code, 6)
+        text = captured.getvalue()
+        self.assertIn("refusal-tag: ambient-log-torn", text)
+        self.assertIn("ambient log", text)
+        self.assertIn("line 2", text)
+
     def test_a_ledger_stop_is_recorded_with_its_row_and_never_launches(self):
         # Every other stop stamps the watch log; this one used to print and return, leaving the
         # horizon's liveness counts unable to tell a stood-down watcher from one that never launched.
