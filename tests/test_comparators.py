@@ -39,20 +39,27 @@ class ComparatorTest(unittest.TestCase):
             self.assertIsNotNone(entry.get("instrument"), identity)
             self.assertIsNotNone(entry.get("instrument_n"), identity)
 
-    def test_every_pending_gate3_row_carries_the_frozen_pair_rule(self):
-        # A capture arriving before its rule is a red suite, not a judgment call: the pending rows are
-        # the only ones a capture can be launched against, so the rule has to be in the row it spends.
+    def test_every_non_retired_gate3_row_carries_the_frozen_pair_rule(self):
+        # A capture arriving before its rule is a red suite, not a judgment call. The domain is
+        # **non-retired** gate3 rows, not pending ones: a flip retires the pending identity into a
+        # live captured one, and if the test filtered on `pending` its domain would go empty exactly
+        # when the flip commit transcribes the rule text into the live row's notes -- the loop would
+        # assert nothing over the rows the fallback and the verdict cite. Guarded non-empty for the
+        # same reason (the vacuity pattern landed for the refusal domain).
         markers = ("N=5", "consecutive", "median", "max-min", "1.02", "90s",
                    "baseline_pre_load5", "instrument-contaminated",
                    "gross-drift detector", "accumulated ledger",
                    "launch_row", "per row",
                    "evidence-only", "RULE_LANDING_REV")
+        checked = []
         for identity, entry in COMPARATORS.items():
-            if entry.get("gate") != "gate3" or not entry.get("pending"):
+            if entry.get("gate") != "gate3" or entry.get("retired"):
                 continue
+            checked.append(identity)
             note = entry.get("note") or ""
             for marker in markers:
                 self.assertIn(marker, note, "%s: rule text is missing %r" % (identity, marker))
+        self.assertTrue(checked, "no non-retired gate3 rows in domain — the marker check is vacuous")
 
     def test_an_unfrozen_identity_is_unknown(self):
         entry, problem = lookup("gate9:abc:1.00")

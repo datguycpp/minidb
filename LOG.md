@@ -5213,6 +5213,41 @@ Nothing above the first entry was edited in the move.
   `test_the_mode_line_prints_quarantine_counts_beside_coverage` (output contains `coverage=` and
   `quarantines=1 verified=1`). Live line: `... coverage=557.5h largest_gap=45.0h | quarantines=0
   verified=0`. Suite **754 OK (1 skipped)**; `make verify` PASS 5/5.
+  **Supervised sitting record — recorded before the sitting, ordered; no first-mover problem.**
+  The hold gates emission/admissibility, not measurement: the pending rows are static entries in
+  `comparators.py` and the flip is a human commit (a path that reads neither `RULE_LANDING_REV` nor the
+  token), so the order is linear and every step's authority is already landed:
+  1. **Supervised discharge** -- one supervised one-shot real capture against a pending row inside an
+     open band, watched by the room, exits 0. Under the hold the pair line carries `hold:
+     rule-not-frozen` and is stamped `rev_admissible: false` at emission, and the emission stamp is
+     final (audit-time ancestry corroborates, never re-admits): the discharge pair is **evidence-only
+     forever** -- never counted toward the five, not after the boundary lands, not by later ruling,
+     no borrowing or reviving. It discharges the 11-25 "one supervised real capture exits 0 end to end"
+     condition and moves gate 3 not at all; "exits 0" must not later be read as progress. It consumes
+     one of the evening's `MAX_ATTEMPTS = 3` at the same budget the first admissible spend draws; a
+     non-zero discharge spends an attempt and an evening ending `budget-exhausted` is then the honest
+     outcome.
+  2. **Flip commit** -- a transcription commit: the stamped `captured_pre_load` and `ceiling_ms` (and
+     the identity) from the pair line go verbatim into the row note; per identity-follows-capture the
+     live row becomes `gate3:d89f689+:<captured>` (0.72 stays as declared intent) and the pending
+     identity retires. A *note* commit under the vocabulary boundary (03ef2dc): no pin string changes;
+     its checklist is `test_every_non_retired_gate3_row_carries_the_frozen_pair_rule` (domain changed
+     from `pending` to **non-retired**, non-empty guarded, so the flip's transcription of the rule
+     text into the live notes is the tested act instead of an empty loop). This lands condition 1
+     while the hold stands -- a measured-unjudged row is already a real measurement.
+  3. **Boundary** -- the sentence + token + pin and LOG window; the hold releases.
+  4. **Re-arm request (revised sequencing)** -- the flip retires the identities the units point at:
+     `deploy/minidb-pair-night.service` runs `--comparator gate3:d89f689+:0.38`, afternoon `+:0.72`,
+     and launching against a retired row refuses `comparator-retired`, exit 6 (clean stop). `enable
+     --now` on the current files would start two units whose first launch refuses and dies. In order:
+     flip commits name the live identities -> `deploy/` ExecStart updated to them -> `make pair-units`
+     -> drift check clean (`tests/test_units.py`, installed == deploy byte-for-byte) -> then Steven's
+     `systemctl --user enable --now minidb-pair-night.service minidb-pair-afternoon.service`. The
+     re-arm is Steven's decision; the room requests, it does not start.
+  5. **Pairs** -- five admissible pairs per row (night band [0.08, 0.68], day [0.42, 1.02]), 90s
+     inter-leg gap, reset on discard, 5-min exit <= 1.02 on both legs -> verdict sentence (condition
+     2) -> LOG entry with the frozen-leg stamp (condition 3). Budget-exhausted leaves gate 3 honestly
+     undecided.
   **Join integrity: orphans counted, digests bound.** `audit_chain_problems` now takes
   `ledger_rows(path)` = `[(entry, sha256(raw line bytes, newline stripped))]` -- the canonical digest is
   the stored bytes, never a re-serialisation (key order/separators/float format would hash a different
