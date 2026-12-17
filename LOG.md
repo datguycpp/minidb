@@ -5266,6 +5266,22 @@ Nothing above the first entry was edited in the move.
   `SupervisedDischargeTest` (stamp on pair line with seat/t equal/rev_admissible False/hold set/count 1;
   unstamped pair counts 0; flag without seat refuses 2; verify line 0 -> 1). Suite **758 OK
   (1 skipped)**; `make verify` PASS 5/5 (discharge: 0 live).
+  **Window watcher versioned with named exits and provenance records.** `tools/window_watch.py` is
+  the versioned replacement for the unversioned `~/.minidb-window-watch.py`; the transient user unit
+  `minidb-window-watch` now runs the repo script and carries `RuntimeMaxSec=25h` (enforceable cap
+  independent of the code). Polls `ambient_map.trailing_state` (strict reader) every `--interval`
+  (60 s) up to `--deadline` (24 h). Three named exits, none a bare "unit exited": `WINDOW OPEN <row>
+  target=... share=... at <stamp>` exit 0; `window-watch: WINDOW UNCHANGED — share=afternoon=...,
+  night=... at expiry <stamp>; deadline 24h reached (opened ..., expiry ...)` exit 7; a torn ambient
+  line is caught (`PairRecordError`) and prints `window-watch: REFUSED — <label> <path> line N: ...`
+  exit 6 (no traceback). Start and exit append `{"t", "event": "window-watch", "phase":
+  "started"|"exit", ...}` records to the ambient ledger with no `load` key (samples-only statistics
+  never see them, provenance does; newline guard keeps our line separate from a torn tail so the
+  torn line's number is unchanged). Tests `tests/test_window_watch.py` (3 cases: WINDOW OPEN with
+  row/share + started/exit records + 60 samples-only; deadline WINDOW UNCHANGED with share at expiry;
+  torn line refused exit 6 named, line number preserved). Restarted the transient unit 16:01
+  (old pid 463860 stopped, new pid 465642 active; started record in live ambient ledger, samples
+  view unchanged 417,975, `--modes` clean). Suite **761 OK (1 skipped)**; `make verify` PASS 5/5.
   **Join integrity: orphans counted, digests bound.** `audit_chain_problems` now takes
   `ledger_rows(path)` = `[(entry, sha256(raw line bytes, newline stripped))]` -- the canonical digest is
   the stored bytes, never a re-serialisation (key order/separators/float format would hash a different
